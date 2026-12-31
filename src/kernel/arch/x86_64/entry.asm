@@ -7,6 +7,8 @@
 
 %include "bootInfo.inc"
 
+default abs
+
 bits 32
 
 global _start

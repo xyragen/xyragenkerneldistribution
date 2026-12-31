@@ -177,6 +177,18 @@ efiMain:
 .convUsable:
     mov esi, 1
 .convStore:
+    ; Merge with the previous entry when it is adjacent and has the same type.
+    test ecx, ecx
+    jz .convNew
+    cmp dword [rdi - 8], esi
+    jne .convNew
+    mov rax, [rdi - 24]
+    add rax, [rdi - 16]
+    cmp rax, rdx
+    jne .convNew
+    add [rdi - 16], r11
+    jmp .convNext
+.convNew:
     mov [rdi], rdx
     mov [rdi + 8], r11
     mov [rdi + 16], esi

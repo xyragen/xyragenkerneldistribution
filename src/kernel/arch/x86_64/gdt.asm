@@ -29,6 +29,11 @@ align 16
 tssEntry:
     times 104 db 0
 
+section .bss
+alignb 16
+faultStack: resb 16384
+faultStackTop:
+
 section .text
 
 ; gdtInit(rdi = kernel stack top for ring 0 transitions)
@@ -46,6 +51,8 @@ gdtInit:
     lea rdi, [rel tssEntry]
     mov [rdi + 4], r12          ; rsp0
     mov word [rdi + 102], 104   ; i/o map base past the TSS limit
+    lea rax, [rel faultStackTop]
+    mov [rdi + 36], rax         ; ist1 for the double fault handler
 
     ; Build the 16-byte TSS descriptor.
     lea rax, [rel tssEntry]

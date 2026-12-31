@@ -82,6 +82,7 @@ testSummary:
 ; testFinish(): prints the summary and exits QEMU if isa-debug-exit exists.
 ; Exit status for the test runner: guest 0 -> QEMU exit 1, guest 1 -> exit 3.
 testFinish:
+    cli
     call testSummary
     test eax, eax
     setnz al
