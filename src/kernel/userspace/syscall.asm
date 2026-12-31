@@ -3,7 +3,8 @@
 
 ; System call dispatcher for int 0x80. The interrupt frame holds the user
 ; registers; the return value goes back in the saved RAX slot. User buffer
-; pointers are checked against the user region before the kernel reads them.
+; pointers are checked against the user region before the kernel reads or
+; writes them.
 
 %include "interrupts.inc"
 %include "userspace.inc"
@@ -20,14 +21,38 @@ extern privacyCheck
 extern currentThread
 extern userBase
 extern userTestStatus
+extern pipeCreate
+extern pipeWrite
+extern pipeRead
+extern timerTicks
 
 section .text
+
+; userCheckBuffer(rdi = buffer, rsi = length, rdx = max length)
+; Returns eax = 1 when the range is inside the user region and within the
+; maximum length, 0 otherwise. Clobbers only r8, r9 and eax.
+userCheckBuffer:
+    cmp rsi, rdx
+    ja .bad
+    mov r8, [rel userBase]
+    cmp rdi, r8
+    jb .bad
+    lea r9, [rdi + rsi]
+    lea r8, [r8 + USER_REGION_SIZE]
+    cmp r9, r8
+    ja .bad
+    mov eax, 1
+    ret
+.bad:
+    xor eax, eax
+    ret
 
 ; syscallDispatch(rdi = pointer to saved register frame)
 syscallDispatch:
     push rbx
     push r12
     push r13
+    push r14
     mov r12, rdi
     mov rax, [r12 + REGS_RAX]
     cmp rax, SYS_WRITE
@@ -42,21 +67,26 @@ syscallDispatch:
     je .sleep
     cmp rax, SYS_HWID
     je .hwid
+    cmp rax, SYS_PIPE
+    je .pipe
+    cmp rax, SYS_PIPE_WRITE
+    je .pipeWrite
+    cmp rax, SYS_PIPE_READ
+    je .pipeRead
+    cmp rax, SYS_GETTICKS
+    je .ticks
     mov rax, -1
     jmp .ret
 
 .write:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
-    cmp r13, USER_WRITE_MAX
-    ja .writeBad
-    mov r8, [rel userBase]
-    cmp rbx, r8
-    jb .writeBad
-    lea r9, [rbx + r13]
-    lea r8, [r8 + USER_REGION_SIZE]
-    cmp r9, r8
-    ja .writeBad
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, USER_WRITE_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .writeBad
     mov rcx, r13
 .writeLoop:
     test rcx, rcx
@@ -113,9 +143,55 @@ syscallDispatch:
     jmp .ret
 .denied:
     mov rax, -1
+    jmp .ret
+
+.pipe:
+    call pipeCreate
+    jmp .ret
+
+.pipeWrite:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov rdi, r13
+    mov rsi, r14
+    mov edx, USER_PIPE_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .pipeBad
+    mov edi, ebx
+    mov rsi, r13
+    mov rdx, r14
+    call pipeWrite
+    jmp .ret
+
+.pipeRead:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov rdi, r13
+    mov rsi, r14
+    mov edx, USER_PIPE_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .pipeBad
+    mov edi, ebx
+    mov rsi, r13
+    mov rdx, r14
+    call pipeRead
+    jmp .ret
+
+.pipeBad:
+    mov rax, -1
+    jmp .ret
+
+.ticks:
+    mov rax, [rel timerTicks]
+    jmp .ret
 
 .ret:
     mov [r12 + REGS_RAX], rax
+    pop r14
     pop r13
     pop r12
     pop rbx

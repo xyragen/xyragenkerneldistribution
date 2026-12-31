@@ -51,10 +51,13 @@ olddefconfig:
 menuconfig:
 	$(PYTHON) tools/kconfig.py menuconfig
 
-$(BUILD)/userDemo.bin: src/user/demo.asm src/kernel/include/userspace.inc | $(BUILD)
-	$(NASM) -f bin -I src/kernel/include -o $@ $<
+$(BUILD)/userDemo.o: src/user/demo.asm src/kernel/include/userspace.inc | $(BUILD)
+	$(NASM) -f elf64 -I src/kernel/include -o $@ $<
 
-$(BUILD)/kernel/userspace/user.o: $(BUILD)/userDemo.bin
+$(BUILD)/userDemo.elf: $(BUILD)/userDemo.o src/user/user.ld
+	$(LD) -m elf_x86_64 -T src/user/user.ld -o $@ $(BUILD)/userDemo.o
+
+$(BUILD)/kernel/userspace/user.o: $(BUILD)/userDemo.elf
 
 $(BUILD)/kernel/%.o: src/kernel/%.asm $(BUILD)/config.inc
 	@mkdir -p $(dir $@)

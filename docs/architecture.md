@@ -2,7 +2,7 @@
 
 XKD is an independently developed x86_64 monolithic kernel written entirely in NASM assembly. It shares no code with Linux, BSD, or any other kernel. Build tools and tests live outside the kernel and may use other languages.
 
-The current tree boots under Legacy BIOS and UEFI, brings up CPU detection, memory management, interrupts, a timer, a scheduler, the privacy policy engine and ring 3 userspace with system calls, and runs 37 self tests under QEMU. Build options come from a Kconfig style configuration tool. Work that is not in the tree yet is marked planned.
+The current tree boots under Legacy BIOS and UEFI, brings up CPU detection, memory management, interrupts, a timer, a scheduler, the privacy policy engine and ring 3 userspace with an ELF64 loader, system calls and pipes, and runs 39 self tests under QEMU. Build options come from a Kconfig style configuration tool. Work that is not in the tree yet is marked planned.
 
 ## Goals and constraints
 
@@ -23,8 +23,9 @@ src/kernel/interrupts: IDT, PIC, interrupt tests
 src/kernel/time: PIT timer
 src/kernel/scheduler: scheduler, mutex, context switch, scheduler tests
 src/kernel/privacy: privacy policy engine and tests
-src/kernel/userspace: user address spaces, ring 3 entry, system calls and tests
-src/user: ring 3 demo program
+src/kernel/userspace: user address spaces, ELF64 loader, ring 3 entry, system calls, pipes and tests
+src/kernel/sync: spinlocks and interrupt flag helpers
+src/user: ring 3 ELF demo program and linker script
 Kconfig, src/kernel/*/Kconfig: configuration symbols
 configs: default configurations
 tools: image builder and configuration tool
@@ -107,7 +108,7 @@ The GDT holds null, kernel code, kernel data, user code, user data and a 64 bit 
 
 The 8259 PIC is remapped to vectors 32 to 47. IRQ dispatch sends EOI before running the handler so a thread switch inside the timer handler cannot lose interrupts. PIT channel 0 runs at the rate passed to timerInit (1000 Hz in kernelMain). Unhandled exceptions print the vector name, error code, RIP, CS, RFLAGS, general registers and CR2 for page faults, then halt.
 
-APIC and x2APIC, the TSC deadline timer, HPET and ACPI timers, spinlocks with IRQ save and restore, and a real page fault handler are planned.
+Spinlocks use test and set with pause, and irqSave and irqRestore save and restore RFLAGS around critical sections. APIC and x2APIC, the TSC deadline timer, HPET and ACPI timers, and a real page fault handler are planned.
 
 ## Scheduler
 
@@ -141,13 +142,19 @@ Planned security work: per process capability sets, device and MMIO access rules
 
 ## Userspace and system calls
 
-The GDT already carries user code at selector 0x1B and user data at selector 0x23. A user page root comes from userSpaceCreate. With 4 level paging it is a new PML4 that copies the kernel PML4 entries, keeping kernel text, data and heap shared, and places the user region at 0x8000000000 (PML4 slot 1). With 5 level paging it is a private PML5 and PML4 that share the kernel PDPT chain and place the user region at 0x1000000000000 (PML5 slot 1). Missing intermediate tables are allocated on demand. Code is mapped user read and execute, the stack user read and write with NX when the CPU supports it. The user region is 128 KiB.
+The GDT already carries user code at selector 0x1B and user data at selector 0x23. A user page root comes from userSpaceCreate. With 4 level paging it is a new PML4 that copies the kernel PML4 entries, keeping kernel text, data and heap shared. With 5 level paging it is a private PML5 and PML4 that share the kernel PDPT chain. In both modes the user region starts at 0x8000000000 (one free top level slot in 4 level, and slot 1 of the private PML4 through PML5 slot 0 in 5 level) and is 128 KiB. Missing intermediate tables are allocated on demand.
 
-A user thread starts in userThreadEntry: it stores the user root in its thread CR3, loads CR3, then pushes an iret frame with SS 0x23, the user stack top, RFLAGS 0x202, CS 0x1B and the user entry point and runs iretq. Interrupts stay enabled in ring 3, so the timer can preempt a user thread and syscalls can sleep and yield.
+The ELF64 loader userLoadElf checks the magic and class, walks the program headers and loads each PT_LOAD segment page by page into fresh zeroed physical pages. Read, write and execute rights come from p_flags: writable segments get the write bit, segments without execute permission get NX when the CPU supports it. Bytes from the file are copied to p_vaddr and the rest of the segment stays zero (BSS). The demo ELF is linked at 0x8000000000 by src/user/user.ld with a read and execute text segment and a read and write data segment. The user stack is one page at 0x8000010000..0x8000011000, mapped read and write with NX.
 
-System calls use int 0x80 through a DPL 3 interrupt gate. RAX holds the number, RDI, RSI and RDX hold arguments and RAX returns the result. Implemented calls: write (1, prints a user buffer after checking the pointer and length stay inside the user region and the length is at most 4096 bytes), exit (2, records the exit status and ends the thread through the scheduler), getpid (3), yield (4), sleep (6) and hwid (5, goes through the privacy policy check and returns -1 when denied). The demo program in src/user/demo.asm is a flat binary that the kernel copies into a fresh user code page; it prints two lines, checks getpid, checks that raw hardware ids are denied, yields, sleeps and exits with status 0.
+A user thread starts in userThreadEntry: it stores the user root in its thread CR3, loads CR3, then pushes an iret frame with SS 0x23, the user stack top, RFLAGS 0x202, CS 0x1B and the ELF entry point and runs iretq. Interrupts stay enabled in ring 3, so the timer can preempt a user thread and syscalls can sleep and yield.
 
-Limits: there is no ELF64 loader, process teardown of user pages, fork, exec, wait or IPC yet. The write call is the only call that reads user memory. The timer preemption path for ring 3 threads exists and works with the per thread TSS stack, but no test forces a long running ring 3 loop. These items are planned.
+System calls use int 0x80 through a DPL 3 interrupt gate. RAX holds the number, RDI, RSI and RDX hold arguments and RAX returns the result. Implemented calls: write (1, prints a user buffer after checking the pointer and length stay inside the user region and the length is at most 4096 bytes), exit (2, records the exit status and ends the thread through the scheduler), getpid (3), yield (4), sleep (6), hwid (5, goes through the privacy policy check and returns -1 when denied), pipe (7), pipe write (8), pipe read (9) and getticks (10).
+
+Pipes live in src/kernel/userspace/pipe.asm: eight fixed pipes, each with a 512 byte ring buffer, created on demand with ids 1 to 8. pipeWrite and pipeRead take kernel pointers and return the number of bytes transferred. The pipe system calls validate the user buffer and length against the user region (maximum 512 bytes) before calling them, so the kernel copies directly between user memory and the ring buffer while the user page root is active.
+
+The demo program in src/user/demo.asm is an ELF64 executable. It prints two lines, checks getpid, checks that getticks is nonzero, checks that raw hardware ids are denied, creates a pipe, writes a string, clears a buffer, reads the string back and compares it byte by byte, yields, sleeps and exits with status 0.
+
+Limits: there is no process teardown of user pages, fork, exec, wait, pipe close, blocking pipe reads or pipes per process yet. Only write, pipe write and pipe read touch user memory, all through the range check. The timer preemption path for ring 3 threads exists and works with the per thread TSS stack, but no test forces a long running ring 3 loop. These items are planned.
 
 ## Networking, filesystems and drivers
 
@@ -159,4 +166,4 @@ The configuration system is tools/kconfig.py. Kconfig files under src/kernel dec
 
 ## Testing
 
-The kernel registers self tests with testPass and testFail, runs them at the end of kernelMain and prints a summary line on serial. tests/runQemu.sh boots build/xkd.img under Legacy BIOS and under UEFI with OVMF, checks for the summary with zero failures, checks for no PANIC or loader error, and uses isa-debug-exit for the exit status. Current tests cover boot info, E820, CPU vendor, features and RDTSC, physical allocator, paging (identity map, 4 KiB map, large page split, unmap), heap (alloc, reuse, coalescing, invalid free, growth), IDT, software interrupt gate, timer ticks, the scheduler (real time priority order, deadline order, normal fairness, sleep and wake, priority inheritance mutex) the privacy engine (default deny, rule priority, rule table limit, audit ring) and userspace (user address space creation and mapping, and a ring 3 program that exercises write, getpid, hwid denial, yield, sleep and exit). The 5 level paging build also passed all 37 tests and the ring 3 program under QEMU with -cpu max.
+The kernel registers self tests with testPass and testFail, runs them at the end of kernelMain and prints a summary line on serial. tests/runQemu.sh boots build/xkd.img under Legacy BIOS and under UEFI with OVMF, checks for the summary with zero failures, checks for no PANIC or loader error, and uses isa-debug-exit for the exit status. Current tests cover boot info, E820, CPU vendor, features and RDTSC, physical allocator, paging (identity map, 4 KiB map, large page split, unmap), heap (alloc, reuse, coalescing, invalid free, growth), IDT, software interrupt gate, timer ticks, the scheduler (real time priority order, deadline order, normal fairness, sleep and wake, priority inheritance mutex) the privacy engine (default deny, rule priority, rule table limit, audit ring) spinlocks (acquire and release, IRQ flag save and restore) and userspace (user address space creation and mapping, and an ELF64 ring 3 program that exercises write, getpid, getticks, hwid denial, pipe create, pipe write, pipe read, yield, sleep and exit). The 5 level paging build also passed all 39 tests and the ring 3 program under QEMU with -cpu max.

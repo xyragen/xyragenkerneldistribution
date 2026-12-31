@@ -18,9 +18,9 @@ Remaining: page fault handling tests, per NUMA node allocation and reclaim.
 
 ## Phase 4: interrupts and timers (partly done)
 
-Done: GDT and TSS with IST1, IDT with 256 exception and IRQ stubs, PIC remap, PIT timer at 1000 Hz, IRQ registration, panic on unhandled exceptions, tests for IDTR, software interrupt gate and timer ticks.
+Done: GDT and TSS with IST1, IDT with 256 exception and IRQ stubs, PIC remap, PIT timer at 1000 Hz, IRQ registration, panic on unhandled exceptions, spinlocks with IRQ save and restore, tests for IDTR, software interrupt gate, timer ticks, spinlock state and interrupt flag restore.
 
-Remaining: APIC and x2APIC, TSC deadline timer, HPET and ACPI timer fallback, spinlocks with IRQ save and restore.
+Remaining: APIC and x2APIC, TSC deadline timer, HPET and ACPI timer fallback.
 
 ## Phase 5: scheduler and threading (single CPU core done)
 
@@ -36,9 +36,9 @@ Remaining: hardware access firewall, device binding rules, query hooks in the SM
 
 ## Phase 7: userspace and system calls (core done)
 
-Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, calls for write (with user pointer and length checks), exit, getpid, yield, sleep and hwid (goes through the privacy engine), a flat binary ring 3 demo program loaded into a user code page, and self tests under BIOS, UEFI and 5 level paging.
+Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, an ELF64 loader for PT_LOAD segments with page level read, write and NX rights, calls for write (with user pointer and length checks), exit, getpid, yield, sleep, hwid (goes through the privacy engine), getticks and pipe create, write and read, eight kernel pipes of 512 bytes each, an ELF64 ring 3 demo program that exercises all of these, and self tests under BIOS, UEFI and 5 level paging.
 
-Remaining: ELF64 loader, multiple processes, address space teardown on exit, fork, exec, wait, IPC, general user memory copy helpers, a test of timer preemption during a long ring 3 loop, and per process capabilities.
+Remaining: multiple processes, address space teardown on exit, fork, exec, wait, pipe close and blocking pipe reads, pipes per process, general user memory copy helpers, a test of timer preemption during a long ring 3 loop, and per process capabilities.
 
 ## Phase 8: storage and filesystems (planned)
 

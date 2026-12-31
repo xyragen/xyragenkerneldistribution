@@ -50,6 +50,7 @@ extern runPmmTests
 extern runPagingTests
 extern runHeapTests
 extern runInterruptTests
+extern runSpinlockTests
 extern runSchedulerTests
 
 section .bss
@@ -243,6 +244,7 @@ kernelMain:
     call runPagingTests
     call runHeapTests
     call runInterruptTests
+    call runSpinlockTests
     call runSchedulerTests
 %if CONFIG_PRIVACY
     call runPrivacyTests

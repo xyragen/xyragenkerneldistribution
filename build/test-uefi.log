@@ -7,8 +7,8 @@ e820 entries: 27
 cpu: AuthenticAMD QEMU Virtual CPU version 2.5+
 [PASS] e820 map
 memory: usable 209 MiB, highest 0x0000010000000000
-pmm: 65238 pages, 11831 used
-paging: 4 level, cr3 0x0000000000139000
+pmm: 65238 pages, 11834 used
+paging: 4 level, cr3 0x000000000013C000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
@@ -37,6 +37,8 @@ userspace: ring 3 ready
 [PASS] idt loaded
 [PASS] interrupt gate
 [PASS] timer ticks
+[PASS] spinlock acquire release
+[PASS] irq save restore
 [PASS] sched rt priority order
 [PASS] sched deadline order
 [PASS] sched normal fairness
@@ -50,4 +52,4 @@ userspace: ring 3 ready
 user: hello from ring 3
 user: ring 3 checks ok
 [PASS] user ring 3 syscalls
-selftest: 37 passed, 0 failed
+selftest: 39 passed, 0 failed

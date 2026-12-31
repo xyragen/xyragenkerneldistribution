@@ -1,10 +1,10 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; User address spaces and ring 3 entry. A process root copies the kernel
-; top level entries so kernel mappings stay reachable, and gets its own
-; user region at userBase. Ring 3 code runs on a dedicated thread; syscalls
-; and interrupts from ring 3 use the TSS RSP0 set by the scheduler.
+; User address spaces, ELF64 loading and ring 3 entry. A process root keeps
+; the kernel mappings reachable and gets its own user region at USER_BASE.
+; Ring 3 code runs on a dedicated thread; syscalls and interrupts from ring 3
+; use the TSS RSP0 set by the scheduler.
 
 %include "userspace.inc"
 %include "scheduler.inc"
@@ -26,9 +26,9 @@ extern pagingRoot
 extern pagingLevel
 extern pagingNxFlag
 extern threadCreate
-extern threadExit
 extern threadSleep
 extern currentThread
+extern pipeInit
 
 section .bss
 alignb 8
@@ -41,9 +41,9 @@ userTestPid: resd 1
 
 section .rodata
 align 16
-userDemoBlob:
-    incbin "userDemo.bin"
-userDemoBlobEnd:
+userDemoElf:
+    incbin "userDemo.elf"
+userDemoElfEnd:
 strDemo: db "user-demo", 0
 
 section .text
@@ -70,11 +70,7 @@ userSpaceCreate:
     inc ecx
     cmp ecx, 512
     jb .copy4
-    mov rax, USER_BASE_4
-    mov [rel userBase], rax
-    mov [rel userRoot], r13
-    mov rax, r13
-    jmp .out
+    jmp .ready
 
 .five:
     ; Five level: private PML5 and PML4, sharing the kernel PDPT chain.
@@ -100,12 +96,13 @@ userSpaceCreate:
     mov rax, rbx
     or rax, 0x7
     mov [r13], rax
-    mov rax, USER_BASE_5
+
+.ready:
+    mov rax, USER_BASE
     mov [rel userBase], rax
     mov [rel userRoot], r13
     mov rax, r13
     jmp .out
-
 .fail:
     xor eax, eax
 .out:
@@ -178,34 +175,156 @@ userMapPage:
     pop rbx
     ret
 
-; userPrepare() -> eax = 0 ok, -1 fail. Builds the demo address space and
-; maps the demo code page and stack page.
+; userLoadElf(rdi = root, esi = level, rdx = ELF image) -> rax = entry or 0.
+; Loads every PT_LOAD segment into fresh user pages with rights from p_flags.
+userLoadElf:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 120
+    mov [rsp + 0], rdi
+    mov [rsp + 8], rsi
+    mov [rsp + 16], rdx
+    cmp dword [rdx], 0x464C457F
+    jne .fail
+    cmp byte [rdx + 4], 2
+    jne .fail
+    mov rax, [rdx + 24]
+    mov [rsp + 112], rax
+    mov r12, [rdx + 32]
+    add r12, rdx
+    movzx eax, word [rdx + 54]
+    mov [rsp + 40], rax
+    movzx eax, word [rdx + 56]
+    mov [rsp + 32], rax
+    test rax, rax
+    jz .fail
+.phLoop:
+    cmp qword [rsp + 32], 0
+    je .loaded
+    mov r13, r12
+    cmp dword [r13], 1
+    jne .nextPh
+    mov rax, [r13 + 16]
+    mov [rsp + 48], rax
+    mov rax, [r13 + 32]
+    mov [rsp + 56], rax
+    mov rax, [r13 + 40]
+    mov [rsp + 64], rax
+    test rax, rax
+    jz .nextPh
+    mov rax, [r13 + 8]
+    mov [rsp + 72], rax
+    mov rax, [r13 + 4]
+    mov [rsp + 80], rax
+    mov rax, [rsp + 48]
+    mov rcx, 0xFFF
+    not rcx
+    and rax, rcx
+    mov [rsp + 88], rax
+    mov rax, [rsp + 48]
+    add rax, [rsp + 64]
+    add rax, 0xFFF
+    mov rcx, 0xFFF
+    not rcx
+    and rax, rcx
+    mov [rsp + 96], rax
+.pageLoop:
+    mov rax, [rsp + 88]
+    cmp rax, [rsp + 96]
+    jae .nextPh
+    call pmmAllocPage
+    test rax, rax
+    jz .fail
+    mov [rsp + 104], rax
+    mov r14, [rsp + 88]
+    mov r15, [rsp + 48]
+    cmp r15, r14
+    jae .startOk
+    mov r15, r14
+.startOk:
+    mov rbx, r14
+    add rbx, 0x1000
+    mov rcx, [rsp + 48]
+    add rcx, [rsp + 56]
+    cmp rbx, rcx
+    jbe .endOk
+    mov rbx, rcx
+.endOk:
+    cmp rbx, r15
+    jbe .zeroSkip
+    mov rcx, rbx
+    sub rcx, r15
+    mov rsi, r15
+    sub rsi, [rsp + 48]
+    add rsi, [rsp + 72]
+    add rsi, [rsp + 16]
+    mov rdi, r15
+    sub rdi, r14
+    add rdi, [rsp + 104]
+    cld
+    rep movsb
+.zeroSkip:
+    mov r8, [rsp + 80]
+    xor r9d, r9d
+    test r8, 2
+    jz .noWrite
+    mov r9d, 2
+.noWrite:
+    test r8, 1
+    jnz .exec
+    or r9, [rel pagingNxFlag]
+.exec:
+    mov rdi, [rsp + 0]
+    mov esi, [rsp + 8]
+    mov rdx, [rsp + 88]
+    mov rcx, [rsp + 104]
+    mov r8, r9
+    call userMapPage
+    test eax, eax
+    jnz .fail
+    add qword [rsp + 88], 0x1000
+    jmp .pageLoop
+.nextPh:
+    add r12, [rsp + 40]
+    dec qword [rsp + 32]
+    jmp .phLoop
+.loaded:
+    mov rax, [rsp + 112]
+    jmp .out
+.fail:
+    xor eax, eax
+.out:
+    add rsp, 120
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; userPrepare() -> eax = 0 ok, -1 fail. Builds the demo address space, loads
+; the ELF program and maps the user stack page.
 userPrepare:
     push rbx
     push r12
     push r13
+    call pipeInit
     call userSpaceCreate
     test rax, rax
     jz .fail
     mov r12, rax
-
-    call pmmAllocPage
-    test rax, rax
-    jz .fail
-    mov r13, rax
-    cld
-    lea rsi, [rel userDemoBlob]
-    mov rdi, r13
-    mov ecx, userDemoBlobEnd - userDemoBlob
-    rep movsb
     mov rdi, r12
     movzx esi, byte [rel pagingLevel]
-    mov rdx, [rel userBase]
-    mov rcx, r13
-    xor r8d, r8d
-    call userMapPage
-    test eax, eax
-    jnz .fail
+    lea rdx, [rel userDemoElf]
+    call userLoadElf
+    test rax, rax
+    jz .fail
+    mov [rel userDemoEntry], rax
 
     call pmmAllocPage
     test rax, rax
@@ -213,18 +332,15 @@ userPrepare:
     mov r13, rax
     mov rdi, r12
     movzx esi, byte [rel pagingLevel]
-    mov rdx, [rel userBase]
-    add rdx, USER_STACK_OFFSET
+    mov rdx, USER_BASE + USER_STACK_OFFSET
     mov rcx, r13
-    mov r8d, 0x2
+    mov r8d, 2
     or r8, [rel pagingNxFlag]
     call userMapPage
     test eax, eax
     jnz .fail
 
-    mov rax, [rel userBase]
-    mov [rel userDemoEntry], rax
-    add rax, USER_STACK_OFFSET + USER_STACK_SIZE
+    mov rax, USER_BASE + USER_STACK_OFFSET + USER_STACK_SIZE
     mov [rel userDemoStack], rax
     xor eax, eax
     jmp .out
