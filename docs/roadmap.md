@@ -40,9 +40,11 @@ Done: user page tables for 4 and 5 level paging that share kernel mappings, per 
 
 Remaining: multiple processes, address space teardown on exit, fork, exec, wait, pipe close and blocking pipe reads, pipes per process, general user memory copy helpers, a test of timer preemption during a long ring 3 loop, and per process capabilities.
 
-## Phase 8: storage and filesystems (planned)
+## Phase 8: drivers, storage and filesystems (partly done)
 
-PCIe enumeration, AHCI, NVMe, virtual filesystem interface, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
+Done: PCI configuration space reads through ports 0xCF8 and 0xCFC with bounds checks, bus scan with multifunction handling, and a privacy gated vendor and device read for PCI identifiers, with tests under BIOS and UEFI.
+
+Remaining: PCI device registry and driver binding rules, AHCI, NVMe, virtual filesystem interface, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 

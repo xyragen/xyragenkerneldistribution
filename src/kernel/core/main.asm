@@ -51,6 +51,8 @@ extern runPagingTests
 extern runHeapTests
 extern runInterruptTests
 extern runSpinlockTests
+extern pciScanBus
+extern runPciTests
 extern runSchedulerTests
 
 section .bss
@@ -79,6 +81,7 @@ msgScheduler: db "scheduler: ready", 10, 0
 msgReady: db "kernel ready", 10, 0
 msgPrivacy: db "privacy: policy engine ready", 10, 0
 msgUserspace: db "userspace: ring 3 ready", 10, 0
+msgPci: db "pci: bus 0 devices: ", 0
 msgNoUsable: db "no usable memory", 10, 0
 testBootInfo: db "bootInfo", 0
 testE820: db "e820 map", 0
@@ -236,6 +239,16 @@ kernelMain:
     lea rdi, [rel msgUserspace]
     call kprint
 %endif
+%if CONFIG_PCI
+    lea rdi, [rel msgPci]
+    call kprint
+    xor edi, edi
+    call pciScanBus
+    mov edi, eax
+    call kprintDec
+    mov edi, 10
+    call consolePutChar
+%endif
 
 %if CONFIG_SELFTEST
     call runCpuTests
@@ -246,6 +259,9 @@ kernelMain:
     call runInterruptTests
     call runSpinlockTests
     call runSchedulerTests
+%if CONFIG_PCI
+    call runPciTests
+%endif
 %if CONFIG_PRIVACY
     call runPrivacyTests
 %endif

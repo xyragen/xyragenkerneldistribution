@@ -26,6 +26,10 @@ ifeq ($(CONFIG_USERSPACE),y)
 else
 KERNEL_SRC := $(filter-out src/kernel/userspace/%,$(KERNEL_SRC))
 endif
+ifeq ($(CONFIG_PCI),y)
+else
+KERNEL_SRC := $(filter-out src/kernel/drivers/%,$(KERNEL_SRC))
+endif
 KERNEL_OBJ := $(patsubst src/kernel/%.asm,$(BUILD)/kernel/%.o,$(KERNEL_SRC))
 KERNEL_BIN := $(BUILD)/kernel.bin
 EFI_BIN := $(BUILD)/bootx64.efi

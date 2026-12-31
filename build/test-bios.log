@@ -11,6 +11,7 @@ interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
 userspace: ring 3 ready
+pci: bus 0 devices: 6
 [PASS] cpu vendor
 [PASS] cpu features
 [PASS] rdtsc
@@ -42,6 +43,8 @@ userspace: ring 3 ready
 [PASS] sched normal fairness
 [PASS] sched sleep and wake
 [PASS] sched mutex inheritance
+[PASS] pci config read
+[PASS] pci privacy gate
 [PASS] privacy default deny
 [PASS] privacy rule priority
 [PASS] privacy rule table
@@ -50,4 +53,4 @@ userspace: ring 3 ready
 user: hello from ring 3
 user: ring 3 checks ok
 [PASS] user ring 3 syscalls
-selftest: 39 passed, 0 failed
+selftest: 41 passed, 0 failed

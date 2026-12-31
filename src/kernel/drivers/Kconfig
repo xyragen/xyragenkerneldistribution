@@ -1,0 +1,10 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config PCI
+    bool "PCI configuration space access"
+    default y
+    depends on ARCH_X86_64
+    help
+      Build PCI configuration space reads through ports 0xCF8 and 0xCFC,
+      bus scanning and the privacy gated identifier read.
