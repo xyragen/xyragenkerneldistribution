@@ -36,9 +36,9 @@ Remaining: hardware access firewall, device binding rules, query hooks in the SM
 
 ## Phase 7: userspace and system calls (core done)
 
-Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, an ELF64 loader for PT_LOAD segments with page level read, write and NX rights, calls for write (with user pointer and length checks), exit, getpid, yield, sleep, hwid (goes through the privacy engine), getticks and pipe create, write and read, eight kernel pipes of 512 bytes each, an ELF64 ring 3 demo program that exercises all of these, and self tests under BIOS, UEFI and 5 level paging.
+Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, an ELF64 loader for PT_LOAD segments with page level read, write and NX rights, calls for write, exit, getpid, yield, sleep, hwid (goes through the privacy engine), getticks, pipe create, write, read and close, eight kernel pipes of 512 bytes each, blocking pipe reads, page by page user copy helpers that reject unmapped pages, user address space teardown, an ELF64 ring 3 demo program that exercises all of these, a timer preemption test on a long ring 3 loop, and self tests under BIOS, UEFI and 5 level paging.
 
-Remaining: multiple processes, address space teardown on exit, fork, exec, wait, pipe close and blocking pipe reads, pipes per process, general user memory copy helpers, a test of timer preemption during a long ring 3 loop, and per process capabilities.
+Remaining: multiple processes, process cleanup on exit, fork, exec, wait, pipes per process, per process capabilities and page fault recovery for user programs.
 
 ## Phase 8: drivers, storage and filesystems (partly done)
 

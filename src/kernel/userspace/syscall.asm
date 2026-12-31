@@ -21,9 +21,13 @@ extern privacyCheck
 extern currentThread
 extern userBase
 extern userTestStatus
+extern userCopyFromUser
+extern userCopyToUser
 extern pipeCreate
 extern pipeWrite
 extern pipeRead
+extern pipeReadBlocking
+extern pipeClose
 extern timerTicks
 
 section .text
@@ -53,6 +57,7 @@ syscallDispatch:
     push r12
     push r13
     push r14
+    push r15
     mov r12, rdi
     mov rax, [r12 + REGS_RAX]
     cmp rax, SYS_WRITE
@@ -75,6 +80,8 @@ syscallDispatch:
     je .pipeRead
     cmp rax, SYS_GETTICKS
     je .ticks
+    cmp rax, SYS_PIPE_CLOSE
+    je .pipeClose
     mov rax, -1
     jmp .ret
 
@@ -87,20 +94,42 @@ syscallDispatch:
     call userCheckBuffer
     test eax, eax
     jz .writeBad
-    mov rcx, r13
+    sub rsp, 256
+    xor r14d, r14d
 .writeLoop:
-    test rcx, rcx
-    jz .writeDone
+    cmp r14, r13
+    jae .writeDone
+    mov rdx, r13
+    sub rdx, r14
+    cmp rdx, 256
+    jbe .writeLenOk
+    mov edx, 256
+.writeLenOk:
+    mov r15, rdx
+    mov rdi, rsp
+    lea rsi, [rbx + r14]
+    call userCopyFromUser
+    test eax, eax
+    jnz .writeFault
+    xor ecx, ecx
+.writePrint:
+    cmp rcx, r15
+    jae .writeNext
+    movzx edi, byte [rsp + rcx]
     push rcx
-    movzx edi, byte [rbx]
     call consolePutChar
     pop rcx
-    inc rbx
-    dec rcx
+    inc rcx
+    jmp .writePrint
+.writeNext:
+    add r14, r15
     jmp .writeLoop
 .writeDone:
+    add rsp, 256
     mov rax, r13
     jmp .ret
+.writeFault:
+    add rsp, 256
 .writeBad:
     mov rax, -1
     jmp .ret
@@ -159,10 +188,22 @@ syscallDispatch:
     call userCheckBuffer
     test eax, eax
     jz .pipeBad
-    mov edi, ebx
+    sub rsp, 512
+    mov rdi, rsp
     mov rsi, r13
     mov rdx, r14
+    call userCopyFromUser
+    test eax, eax
+    jnz .pipeFault
+    mov edi, ebx
+    mov rsi, rsp
+    mov rdx, r14
     call pipeWrite
+    add rsp, 512
+    jmp .ret
+.pipeFault:
+    add rsp, 512
+    mov rax, -1
     jmp .ret
 
 .pipeRead:
@@ -175,14 +216,34 @@ syscallDispatch:
     call userCheckBuffer
     test eax, eax
     jz .pipeBad
+    sub rsp, 512
     mov edi, ebx
-    mov rsi, r13
+    mov rsi, rsp
     mov rdx, r14
-    call pipeRead
+    call pipeReadBlocking
+    test rax, rax
+    js .pipeFault
+    mov r15, rax
+    test rax, rax
+    jz .pipeReadDone
+    mov rdi, r13
+    mov rsi, rsp
+    mov rdx, r15
+    call userCopyToUser
+    test eax, eax
+    jnz .pipeFault
+.pipeReadDone:
+    mov rax, r15
+    add rsp, 512
     jmp .ret
 
 .pipeBad:
     mov rax, -1
+    jmp .ret
+
+.pipeClose:
+    mov edi, [r12 + REGS_RDI]
+    call pipeClose
     jmp .ret
 
 .ticks:
@@ -191,6 +252,7 @@ syscallDispatch:
 
 .ret:
     mov [r12 + REGS_RAX], rax
+    pop r15
     pop r14
     pop r13
     pop r12

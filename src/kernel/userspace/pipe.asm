@@ -11,6 +11,10 @@ global pipeInit
 global pipeCreate
 global pipeWrite
 global pipeRead
+global pipeReadBlocking
+global pipeClose
+
+extern threadSleep
 
 %define PIPE_COUNT       8
 %define PIPE_DATA_SIZE   512
@@ -62,6 +66,68 @@ pipeCreate:
     ret
 .fail:
     mov rax, -1
+    ret
+
+; pipeClose(edi = id) -> eax = 0 ok, -1 bad id.
+pipeClose:
+    dec edi
+    cmp edi, PIPE_COUNT
+    jae .bad
+    mov eax, edi
+    imul rax, rax, PIPE_STRIDE
+    lea rcx, [rel pipes]
+    add rcx, rax
+    mov dword [rcx + PIPE_ACTIVE], 0
+    mov dword [rcx + PIPE_HEAD], 0
+    mov dword [rcx + PIPE_TAIL], 0
+    mov dword [rcx + PIPE_USED], 0
+    xor eax, eax
+    ret
+.bad:
+    mov eax, -1
+    ret
+
+; pipeReadBlocking(rdi = id, rsi = destination, rdx = length) -> rax = bytes.
+; Sleeps one tick while an open pipe is empty. Returns 0 after close.
+pipeReadBlocking:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12d, edi
+    mov r13, rsi
+    mov r14, rdx
+.retry:
+    mov eax, r12d
+    dec eax
+    cmp eax, PIPE_COUNT
+    jae .bad
+    imul rax, rax, PIPE_STRIDE
+    lea rbx, [rel pipes]
+    add rbx, rax
+    cmp dword [rbx + PIPE_ACTIVE], 0
+    je .closed
+    cmp dword [rbx + PIPE_USED], 0
+    jne .ready
+    mov edi, 1
+    call threadSleep
+    jmp .retry
+.ready:
+    mov edi, r12d
+    mov rsi, r13
+    mov rdx, r14
+    call pipeRead
+    jmp .out
+.closed:
+    xor eax, eax
+    jmp .out
+.bad:
+    mov rax, -1
+.out:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 ; pipeWrite(rdi = id, rsi = source, rdx = length) -> rax = bytes written or -1.

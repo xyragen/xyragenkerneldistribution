@@ -10,18 +10,24 @@
 %include "scheduler.inc"
 
 global userSpaceCreate
+global userSpaceDestroy
+global userLoadElf
 global userPrepare
 global userRunDemo
 global userTranslate
+global userCopyFromUser
+global userCopyToUser
 global userThreadEntry
 global userRoot
 global userBase
+global userDemoElf
 global userDemoEntry
 global userDemoStack
 global userTestStatus
 global userTestPid
 
 extern pmmAllocPage
+extern pmmFreePage
 extern pagingRoot
 extern pagingLevel
 extern pagingNxFlag
@@ -347,6 +353,228 @@ userPrepare:
 .fail:
     mov eax, -1
 .out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; userFreeTree(rdi = table physical page, esi = level) frees the page table
+; tree at this level and the table page itself. Level 1 is a page table,
+; level 2 a page directory, level 3 a PDPT and level 4 a PML4.
+userFreeTree:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    xor r14d, r14d
+    mov r15, 0x000FFFFFFFFFF000
+.entryLoop:
+    cmp r14d, 512
+    jae .freeTable
+    mov rax, [r12 + r14 * 8]
+    test al, 1
+    jz .next
+    mov rbx, rax
+    and rbx, r15
+    cmp r13d, 1
+    je .freePage
+    mov rdi, rbx
+    lea esi, [r13d - 1]
+    call userFreeTree
+    jmp .next
+.freePage:
+    mov rdi, rbx
+    call pmmFreePage
+.next:
+    inc r14d
+    jmp .entryLoop
+.freeTable:
+    mov rdi, r12
+    call pmmFreePage
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; userSpaceDestroy(rdi = root, esi = root level): frees the user page tables,
+; every mapped user page and the root page. Kernel mappings stay untouched.
+userSpaceDestroy:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13d, esi
+    cmp r13d, 5
+    jne .four
+    mov rax, [r12]
+    test al, 1
+    jz .freeRoot
+    mov rcx, 0x000FFFFFFFFFF000
+    mov rbx, rax
+    and rbx, rcx
+    mov rax, [rbx + 8]
+    test al, 1
+    jz .freePml4
+    mov rdi, rax
+    and rdi, rcx
+    mov esi, 3
+    call userFreeTree
+.freePml4:
+    mov rdi, rbx
+    call pmmFreePage
+    mov qword [r12], 0
+    jmp .freeRoot
+.four:
+    mov rax, [r12 + 8]
+    test al, 1
+    jz .freeRoot
+    mov rcx, 0x000FFFFFFFFFF000
+    mov rdi, rax
+    and rdi, rcx
+    mov esi, 3
+    call userFreeTree
+    mov qword [r12 + 8], 0
+.freeRoot:
+    mov rdi, r12
+    call pmmFreePage
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; userValidateRange(rdi = user address, rsi = length) -> eax = 1 when the
+; range is inside the user region.
+userValidateRange:
+    mov rax, USER_BASE
+    cmp rdi, rax
+    jb .bad
+    mov rcx, rdi
+    add rcx, rsi
+    jc .bad
+    lea rdx, [rax + USER_REGION_SIZE]
+    cmp rcx, rdx
+    ja .bad
+    mov eax, 1
+    ret
+.bad:
+    xor eax, eax
+    ret
+
+; userCopyFromUser(rdi = kernel destination, rsi = user source, rdx = length)
+; -> eax = 0 ok, -1 on a bad range or an unmapped user page. Copies through
+; the page tables page by page, so an unmapped page never faults the kernel.
+userCopyFromUser:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov rdi, r13
+    mov rsi, r14
+    call userValidateRange
+    test eax, eax
+    jz .fail
+.copyLoop:
+    test r14, r14
+    jz .ok
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov rdx, r13
+    call userTranslate
+    test rax, rax
+    jz .fail
+    mov r15, rax
+    mov rax, r13
+    and eax, 0xFFF
+    mov rcx, 0x1000
+    sub rcx, rax
+    cmp rcx, r14
+    jbe .chunkOk
+    mov rcx, r14
+.chunkOk:
+    mov rbx, rcx
+    mov rdi, r12
+    mov rsi, r15
+    mov rcx, rbx
+    cld
+    rep movsb
+    add r12, rbx
+    add r13, rbx
+    sub r14, rbx
+    jmp .copyLoop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; userCopyToUser(rdi = user destination, rsi = kernel source, rdx = length)
+; -> eax = 0 ok, -1 on a bad range or an unmapped user page.
+userCopyToUser:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r13, rdi
+    mov r12, rsi
+    mov r14, rdx
+    mov rdi, r13
+    mov rsi, r14
+    call userValidateRange
+    test eax, eax
+    jz .fail
+.copyLoop:
+    test r14, r14
+    jz .ok
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov rdx, r13
+    call userTranslate
+    test rax, rax
+    jz .fail
+    mov r15, rax
+    mov rax, r13
+    and eax, 0xFFF
+    mov rcx, 0x1000
+    sub rcx, rax
+    cmp rcx, r14
+    jbe .chunkOk
+    mov rcx, r14
+.chunkOk:
+    mov rbx, rcx
+    mov rdi, r15
+    mov rsi, r12
+    mov rcx, rbx
+    cld
+    rep movsb
+    add r12, rbx
+    add r13, rbx
+    sub r14, rbx
+    jmp .copyLoop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
     pop r13
     pop r12
     pop rbx

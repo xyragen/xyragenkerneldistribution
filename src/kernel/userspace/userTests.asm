@@ -1,32 +1,76 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; Self tests for user address spaces and ring 3 system calls.
+; Self tests for user address spaces, copy helpers, teardown, ring 3 system
+; calls and timer preemption of a long ring 3 loop.
 
 %include "userspace.inc"
+%include "scheduler.inc"
 
 global runUserTests
 
 extern userPrepare
 extern userRunDemo
 extern userRoot
+extern userBase
+extern userDemoElf
 extern userDemoEntry
 extern userDemoStack
 extern userTranslate
+extern userSpaceCreate
+extern userLoadElf
+extern userSpaceDestroy
+extern userCopyFromUser
+extern userCopyToUser
+extern userTestStatus
 extern pagingLevel
+extern pmmUsedPages
+extern threadCreate
+extern threadSleep
 extern testPass
 extern testFail
 
 section .rodata
 tSpace: db "user address space", 0
 tRing: db "user ring 3 syscalls", 0
+tCopy: db "user memory copy", 0
+tDestroy: db "user address space destroy", 0
+tPreempt: db "user ring 3 preemption", 0
 rSpace: db "user space create or map failed", 0
 rRing: db "user demo exit status not zero", 0
+rCopy: db "copy helper failed or accepted bad memory", 0
+rDestroy: db "user pages or tables were not released", 0
+rPreempt: db "ring 3 loop was not preempted by a ready rt thread", 0
+thrNamePreempt: db "preempt", 0
+copyPattern: dq 0x1122334455667788
+
+section .bss
+alignb 8
+copyScratch: resq 1
+userPreemptSeen: resd 1
+alignb 8
+savedRoot: resq 1
 
 section .text
 
+; Runs while the demo is in its ring 3 loop. Records whether the demo had
+; not exited yet when this thread was scheduled.
+userPreemptHelper:
+    mov edi, 20
+    call threadSleep
+    cmp dword [rel userTestStatus], -1
+    jne .missed
+    mov dword [rel userPreemptSeen], 1
+.missed:
+    ret
+
 runUserTests:
     push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
     call userPrepare
     test eax, eax
     jnz .spaceFail
@@ -53,19 +97,128 @@ runUserTests:
     lea rdi, [rel tRing]
     lea rsi, [rel rSpace]
     call testFail
-    pop rbx
-    ret
+    lea rdi, [rel tCopy]
+    lea rsi, [rel rSpace]
+    call testFail
+    lea rdi, [rel tDestroy]
+    lea rsi, [rel rSpace]
+    call testFail
+    lea rdi, [rel tPreempt]
+    lea rsi, [rel rSpace]
+    call testFail
+    jmp .done
+
 .ringTest:
     call userRunDemo
     test eax, eax
     jnz .ringFail
     lea rdi, [rel tRing]
     call testPass
-    jmp .done
+    jmp .copyTest
 .ringFail:
     lea rdi, [rel tRing]
     lea rsi, [rel rRing]
     call testFail
+
+.copyTest:
+    mov rdi, [rel userDemoStack]
+    sub rdi, 16
+    lea rsi, [rel copyPattern]
+    mov edx, 8
+    call userCopyToUser
+    test eax, eax
+    jnz .copyFail
+    lea rdi, [rel copyScratch]
+    mov rsi, [rel userDemoStack]
+    sub rsi, 16
+    mov edx, 8
+    call userCopyFromUser
+    test eax, eax
+    jnz .copyFail
+    mov rax, [rel copyScratch]
+    cmp rax, [rel copyPattern]
+    jne .copyFail
+    lea rdi, [rel copyScratch]
+    mov rsi, USER_BASE + 0x1F000
+    mov edx, 8
+    call userCopyFromUser
+    cmp eax, -1
+    jne .copyFail
+    lea rdi, [rel copyScratch]
+    mov rsi, 0x100000
+    mov edx, 8
+    call userCopyFromUser
+    cmp eax, -1
+    jne .copyFail
+    lea rdi, [rel tCopy]
+    call testPass
+    jmp .destroyTest
+.copyFail:
+    lea rdi, [rel tCopy]
+    lea rsi, [rel rCopy]
+    call testFail
+
+.destroyTest:
+    mov rax, [rel userRoot]
+    mov [rel savedRoot], rax
+    mov r15, [rel pmmUsedPages]
+    call userSpaceCreate
+    test rax, rax
+    jz .destroyFail
+    mov r12, rax
+    mov rdi, r12
+    movzx esi, byte [rel pagingLevel]
+    lea rdx, [rel userDemoElf]
+    call userLoadElf
+    test rax, rax
+    jz .destroyFail
+    mov rdi, [rel pmmUsedPages]
+    cmp rdi, r15
+    jbe .destroyFail
+    mov rdi, r12
+    movzx esi, byte [rel pagingLevel]
+    call userSpaceDestroy
+    mov rax, [rel savedRoot]
+    mov [rel userRoot], rax
+    mov rax, [rel pmmUsedPages]
+    cmp rax, r15
+    jne .destroyFail
+    lea rdi, [rel tDestroy]
+    call testPass
+    jmp .preemptTest
+.destroyFail:
+    lea rdi, [rel tDestroy]
+    lea rsi, [rel rDestroy]
+    call testFail
+
+.preemptTest:
+    mov dword [rel userPreemptSeen], 0
+    lea rdi, [rel thrNamePreempt]
+    lea rsi, [rel userPreemptHelper]
+    xor edx, edx
+    mov ecx, THREAD_POLICY_FIFO
+    xor r8d, r8d
+    xor r9d, r9d
+    call threadCreate
+    test eax, eax
+    js .preemptFail
+    call userRunDemo
+    test eax, eax
+    jnz .preemptFail
+    cmp dword [rel userPreemptSeen], 1
+    jne .preemptFail
+    lea rdi, [rel tPreempt]
+    call testPass
+    jmp .done
+.preemptFail:
+    lea rdi, [rel tPreempt]
+    lea rsi, [rel rPreempt]
+    call testFail
+
 .done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     ret

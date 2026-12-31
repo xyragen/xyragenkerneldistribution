@@ -3,7 +3,8 @@
 
 ; Ring 3 demo program, linked as an ELF64 executable at USER_BASE.
 ; Exercises system calls: write, getpid, getticks, hwid denial, pipe
-; create, pipe write, pipe read, yield, sleep and exit.
+; create, pipe write, pipe read, pipe close, bad buffer rejection, yield,
+; sleep, a long ring 3 loop and exit.
 
 %include "userspace.inc"
 
@@ -73,11 +74,56 @@ start:
     dec ecx
     jnz .cmpLoop
 
+    ; Close the pipe. Writes then fail and reads return 0.
+    mov rdi, r15
+    mov eax, SYS_PIPE_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failClose
+
+    mov rdi, r15
+    lea rsi, [rel msgPipe]
+    mov edx, msgPipeEnd - msgPipe
+    mov eax, SYS_PIPE_WRITE
+    int 0x80
+    cmp rax, -1
+    jne .failClose
+
+    mov rdi, r15
+    lea rsi, [rel pipeBuf]
+    mov edx, 32
+    mov eax, SYS_PIPE_READ
+    int 0x80
+    test rax, rax
+    jnz .failClose
+
+    ; A buffer inside the region but on an unmapped page must fail cleanly.
+    mov rdi, USER_BASE + 0x1F000
+    mov esi, 8
+    mov eax, SYS_WRITE
+    int 0x80
+    cmp rax, -1
+    jne .failCopy
+
     mov eax, SYS_YIELD
     int 0x80
     mov edi, 2
     mov eax, SYS_SLEEP
     int 0x80
+
+    ; Long ring 3 loop with no system calls. Timer interrupts must still
+    ; arrive so getticks advances while the thread stays in ring 3.
+    mov eax, SYS_GETTICKS
+    int 0x80
+    mov r14, rax
+    mov ecx, 50000000
+.spin:
+    dec rcx
+    jnz .spin
+    mov eax, SYS_GETTICKS
+    int 0x80
+    cmp rax, r14
+    jbe .failTicks
 
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
@@ -101,6 +147,12 @@ start:
     jmp .exit
 .failPipe:
     mov edi, 4
+    jmp .exit
+.failCopy:
+    mov edi, 5
+    jmp .exit
+.failClose:
+    mov edi, 6
 .exit:
     mov eax, SYS_EXIT
     int 0x80
