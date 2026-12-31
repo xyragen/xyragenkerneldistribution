@@ -30,6 +30,9 @@ extern kmalloc
 extern kfree
 extern timerTicks
 extern switchContext
+extern tssEntry
+extern pagingRoot
+extern kernelStack
 
 section .bss
 alignb 16
@@ -84,6 +87,11 @@ schedulerInit:
     mov dword [rbx + THREAD_BASEPRIORITY], NORMAL_PRIORITY_DEFAULT
     mov dword [rbx + THREAD_SLICE], SLICE_NORMAL
     mov qword [rbx + THREAD_AFFINITY], -1
+    lea rax, [rel kernelStack]
+    mov [rbx + THREAD_STACKBASE], rax
+    mov qword [rbx + THREAD_STACKSIZE], 32768
+    mov rax, [rel pagingRoot]
+    mov [rbx + THREAD_CR3], rax
     lea rsi, [rel strMain]
     lea rdi, [rbx + THREAD_NAME]
     mov ecx, 5
@@ -108,6 +116,11 @@ schedulerInit:
     mov dword [rbx + THREAD_PRIORITY], IDLE_PRIORITY
     mov dword [rbx + THREAD_BASEPRIORITY], IDLE_PRIORITY
     mov qword [rbx + THREAD_AFFINITY], -1
+    lea rax, [rel idleStack]
+    mov [rbx + THREAD_STACKBASE], rax
+    mov qword [rbx + THREAD_STACKSIZE], 8192
+    mov rax, [rel pagingRoot]
+    mov [rbx + THREAD_CR3], rax
     lea rsi, [rel idleStackTop]
     and rsi, -16
     sub rsi, 56
@@ -478,6 +491,19 @@ schedulerSchedule:
     mov r12, rax
     mov dword [r12 + THREAD_STATE], THREAD_STATE_RUNNING
     mov [rel currentThread], r12
+    ; Program TSS.RSP0 with the next kernel stack top and load its CR3.
+    mov rax, [r12 + THREAD_STACKBASE]
+    add rax, [r12 + THREAD_STACKSIZE]
+    lea rcx, [rel tssEntry]
+    mov [rcx + 4], rax
+    mov rax, [r12 + THREAD_CR3]
+    test rax, rax
+    jz .cr3Done
+    mov rcx, cr3
+    cmp rax, rcx
+    je .cr3Done
+    mov cr3, rax
+.cr3Done:
     cmp r12, rbx
     je .done
     lea rdi, [rbx + THREAD_RSP]
@@ -698,6 +724,8 @@ threadCreate:
     mov qword [r10 + THREAD_PREV], 0
     mov qword [r10 + THREAD_WAITMUTEX], 0
     mov qword [r10 + THREAD_WAITNEXT], 0
+    mov rax, [rel pagingRoot]
+    mov [r10 + THREAD_CR3], rax
 
     mov rdi, r10
     call threadSetSlice

@@ -2,7 +2,7 @@
 
 XKD is an independently developed x86_64 monolithic kernel written entirely in NASM assembly. It shares no code with Linux, BSD, or any other kernel. Build tools and tests live outside the kernel and may use other languages.
 
-The current tree boots under Legacy BIOS and UEFI, brings up CPU detection, memory management, interrupts, a timer, a scheduler and the privacy policy engine, and runs 35 self tests under QEMU. Build options come from a Kconfig style configuration tool. Work that is not in the tree yet is marked planned.
+The current tree boots under Legacy BIOS and UEFI, brings up CPU detection, memory management, interrupts, a timer, a scheduler, the privacy policy engine and ring 3 userspace with system calls, and runs 37 self tests under QEMU. Build options come from a Kconfig style configuration tool. Work that is not in the tree yet is marked planned.
 
 ## Goals and constraints
 
@@ -23,6 +23,8 @@ src/kernel/interrupts: IDT, PIC, interrupt tests
 src/kernel/time: PIT timer
 src/kernel/scheduler: scheduler, mutex, context switch, scheduler tests
 src/kernel/privacy: privacy policy engine and tests
+src/kernel/userspace: user address spaces, ring 3 entry, system calls and tests
+src/user: ring 3 demo program
 Kconfig, src/kernel/*/Kconfig: configuration symbols
 configs: default configurations
 tools: image builder and configuration tool
@@ -125,15 +127,27 @@ Selection order is real time queues from priority 0 up, then deadline threads by
 
 Mutexes block waiters in a FIFO list, hand ownership directly to the first waiter on unlock, and use priority inheritance: the owner is boosted to the priority of a higher ranked waiter and returns to its base priority on unlock.
 
+Each thread stores its page root (CR3). On every switch the scheduler writes the next thread kernel stack top into TSS.RSP0 and loads the next CR3 when it differs, so interrupts and system calls from ring 3 land on the kernel stack of the running thread. The main thread uses the static kernel stack, the idle thread a static 8 KiB stack and created threads a 16 KiB heap stack.
+
 Limits: there is one CPU. The affinity mask is stored and checked for CPU 0 only. SMP bringup, load balancing, NUMA placement, performance and efficiency core placement, and a multi CPU ready queue design are planned.
 
 ## Privacy and security
 
 A privacy policy engine is in the tree. The hardware access firewall, device query hooks and per process capabilities are planned. The threat model: assets are hardware identifiers (serial numbers, UUIDs, SMBIOS and DMI data, ACPI method results, PCI identifiers, identifying CPUID leaves and MSR values), sensors, and vendor agent interfaces such as management engine mailboxes. Adversaries are userspace programs that fingerprint the machine, compromised firmware that answers kernel queries with identifying data, and remote observers that correlate identifiers.
 
-The policy engine classifies identifiers into six classes: HWID, ACPI, PCI, CPUID, MSR and SENSOR. Each class has one capability bit. privacyCheck(class, subject, capabilityMask) returns allow or deny. Explicit deny rules win over allow rules and capabilities. Without a rule, subject 0 (the kernel) is allowed and other subjects are allowed only with the matching capability; all other requests are denied. Rules are stored in a 32 entry table keyed by class and subject and can be added, updated or removed. Every decision is written to a 32 entry audit ring with class, subject, decision and sequence number, and allowed and denied totals are counted. The planned firewall uses the same policy engine at kernel query points for SMBIOS, ACPI, PCI, CPUID and MSR identity data and at device binding so that detected interfaces stay unbound unless allowed. The kernel can only control what the OS exposes; firmware controlled telemetry cannot be stopped while firmware owns the hardware.
+The policy engine classifies identifiers into six classes: HWID, ACPI, PCI, CPUID, MSR and SENSOR. The SYS_HWID system call checks the HWID class with the calling thread id as subject and no capabilities, so a plain user program gets -1 and the denial is recorded in the audit ring. Each class has one capability bit. privacyCheck(class, subject, capabilityMask) returns allow or deny. Explicit deny rules win over allow rules and capabilities. Without a rule, subject 0 (the kernel) is allowed and other subjects are allowed only with the matching capability; all other requests are denied. Rules are stored in a 32 entry table keyed by class and subject and can be added, updated or removed. Every decision is written to a 32 entry audit ring with class, subject, decision and sequence number, and allowed and denied totals are counted. The planned firewall uses the same policy engine at kernel query points for SMBIOS, ACPI, PCI, CPUID and MSR identity data and at device binding so that detected interfaces stay unbound unless allowed. The kernel can only control what the OS exposes; firmware controlled telemetry cannot be stopped while firmware owns the hardware.
 
 Planned security work: per process capability sets, device and MMIO access rules, kernel text and rodata write protection, SMEP and SMAP, guard pages and a syscall boundary with pointer validation when userspace exists.
+
+## Userspace and system calls
+
+The GDT already carries user code at selector 0x1B and user data at selector 0x23. A user page root comes from userSpaceCreate. With 4 level paging it is a new PML4 that copies the kernel PML4 entries, keeping kernel text, data and heap shared, and places the user region at 0x8000000000 (PML4 slot 1). With 5 level paging it is a private PML5 and PML4 that share the kernel PDPT chain and place the user region at 0x1000000000000 (PML5 slot 1). Missing intermediate tables are allocated on demand. Code is mapped user read and execute, the stack user read and write with NX when the CPU supports it. The user region is 128 KiB.
+
+A user thread starts in userThreadEntry: it stores the user root in its thread CR3, loads CR3, then pushes an iret frame with SS 0x23, the user stack top, RFLAGS 0x202, CS 0x1B and the user entry point and runs iretq. Interrupts stay enabled in ring 3, so the timer can preempt a user thread and syscalls can sleep and yield.
+
+System calls use int 0x80 through a DPL 3 interrupt gate. RAX holds the number, RDI, RSI and RDX hold arguments and RAX returns the result. Implemented calls: write (1, prints a user buffer after checking the pointer and length stay inside the user region and the length is at most 4096 bytes), exit (2, records the exit status and ends the thread through the scheduler), getpid (3), yield (4), sleep (6) and hwid (5, goes through the privacy policy check and returns -1 when denied). The demo program in src/user/demo.asm is a flat binary that the kernel copies into a fresh user code page; it prints two lines, checks getpid, checks that raw hardware ids are denied, yields, sleeps and exits with status 0.
+
+Limits: there is no ELF64 loader, process teardown of user pages, fork, exec, wait or IPC yet. The write call is the only call that reads user memory. The timer preemption path for ring 3 threads exists and works with the per thread TSS stack, but no test forces a long running ring 3 loop. These items are planned.
 
 ## Networking, filesystems and drivers
 
@@ -141,8 +155,8 @@ Not in the tree yet. Planned designs will be documented when their implementatio
 
 ## Configuration
 
-The configuration system is tools/kconfig.py. Kconfig files under src/kernel declare symbols with bool, int or string type, prompt, default, range, help, depends on and select. Expressions support &&, ||, !, =, !=, parentheses, y, n and numbers. The tool resolves dependencies and selects, clamps integers to ranges, and writes build/.config, build/config.inc for NASM and build/config.mk for make. Files are only rewritten when their content changes, so unchanged configurations do not trigger a rebuild. make defconfig loads configs/x86_64_defconfig, make menuconfig prompts for each visible symbol and make olddefconfig keeps existing values and fills in new symbols. Wired options are ARCH_X86_64, CPU_LA57, SERIAL_16550, VGA_TEXT, SELFTEST, PRIVACY, MM_PMM_MAX_MB, TIMER_HZ, SCHED_NORMAL_SLICE, SCHED_RR_SLICE and SCHED_DEADLINE_SLICE. With SELFTEST disabled the test modules are left out of the link and the kernel halts in its idle loop after startup. With PRIVACY disabled the privacy module is left out. With both consoles disabled the kernel is silent.
+The configuration system is tools/kconfig.py. Kconfig files under src/kernel declare symbols with bool, int or string type, prompt, default, range, help, depends on and select. Expressions support &&, ||, !, =, !=, parentheses, y, n and numbers. The tool resolves dependencies and selects, clamps integers to ranges, and writes build/.config, build/config.inc for NASM and build/config.mk for make. Files are only rewritten when their content changes, so unchanged configurations do not trigger a rebuild. make defconfig loads configs/x86_64_defconfig, make menuconfig prompts for each visible symbol and make olddefconfig keeps existing values and fills in new symbols. Wired options are ARCH_X86_64, CPU_LA57, SERIAL_16550, VGA_TEXT, SELFTEST, PRIVACY, USERSPACE, MM_PMM_MAX_MB, TIMER_HZ, SCHED_NORMAL_SLICE, SCHED_RR_SLICE and SCHED_DEADLINE_SLICE. With SELFTEST disabled the test modules are left out of the link and the kernel halts in its idle loop after startup. With PRIVACY disabled the privacy module is left out. With both consoles disabled the kernel is silent.
 
 ## Testing
 
-The kernel registers self tests with testPass and testFail, runs them at the end of kernelMain and prints a summary line on serial. tests/runQemu.sh boots build/xkd.img under Legacy BIOS and under UEFI with OVMF, checks for the summary with zero failures, checks for no PANIC or loader error, and uses isa-debug-exit for the exit status. Current tests cover boot info, E820, CPU vendor, features and RDTSC, physical allocator, paging (identity map, 4 KiB map, large page split, unmap), heap (alloc, reuse, coalescing, invalid free, growth), IDT, software interrupt gate, timer ticks, the scheduler (real time priority order, deadline order, normal fairness, sleep and wake, priority inheritance mutex) and the privacy engine (default deny, rule priority, rule table limit, audit ring).
+The kernel registers self tests with testPass and testFail, runs them at the end of kernelMain and prints a summary line on serial. tests/runQemu.sh boots build/xkd.img under Legacy BIOS and under UEFI with OVMF, checks for the summary with zero failures, checks for no PANIC or loader error, and uses isa-debug-exit for the exit status. Current tests cover boot info, E820, CPU vendor, features and RDTSC, physical allocator, paging (identity map, 4 KiB map, large page split, unmap), heap (alloc, reuse, coalescing, invalid free, growth), IDT, software interrupt gate, timer ticks, the scheduler (real time priority order, deadline order, normal fairness, sleep and wake, priority inheritance mutex) the privacy engine (default deny, rule priority, rule table limit, audit ring) and userspace (user address space creation and mapping, and a ring 3 program that exercises write, getpid, hwid denial, yield, sleep and exit). The 5 level paging build also passed all 37 tests and the ring 3 program under QEMU with -cpu max.

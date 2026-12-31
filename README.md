@@ -20,10 +20,11 @@ make clean: removes build/
 docs: architecture, roadmap and testing notes
 src/boot: BIOS MBR and second stage, UEFI loader
 src/kernel: kernel source, assembly only
+src/user: ring 3 programs
 tools: image builder and configuration tool
 tests: QEMU boot test runner
 configs: default build configurations
 
 ## Status
 
-The kernel boots under BIOS and UEFI and runs 35 self tests covering boot info, E820, CPU detection, physical and virtual memory, the heap, interrupts, the PIT timer, the scheduler and the privacy policy engine. Build options come from a Kconfig style system in tools/kconfig.py. See docs/roadmap.md for what is done and what is planned.
+The kernel boots under BIOS and UEFI and runs 37 self tests covering boot info, E820, CPU detection, physical and virtual memory, the heap, interrupts, the PIT timer, the scheduler, the privacy policy engine and a ring 3 program that uses system calls. Build options come from a Kconfig style system in tools/kconfig.py. See docs/roadmap.md for what is done and what is planned.

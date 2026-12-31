@@ -12,6 +12,7 @@ paging: 4 level, cr3 0x0000000000139000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
+userspace: ring 3 ready
 [PASS] cpu vendor
 [PASS] cpu features
 [PASS] rdtsc
@@ -45,4 +46,8 @@ privacy: policy engine ready
 [PASS] privacy rule priority
 [PASS] privacy rule table
 [PASS] privacy audit ring
-selftest: 35 passed, 0 failed
+[PASS] user address space
+user: hello from ring 3
+user: ring 3 checks ok
+[PASS] user ring 3 syscalls
+selftest: 37 passed, 0 failed

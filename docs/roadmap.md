@@ -34,9 +34,11 @@ Done: Kconfig style configuration tool with defconfig, menuconfig, olddefconfig,
 
 Remaining: hardware access firewall, device binding rules, query hooks in the SMBIOS, ACPI, PCI, CPUID and MSR paths, and a per process capability model.
 
-## Phase 7: userspace and system calls (planned)
+## Phase 7: userspace and system calls (core done)
 
-Ring 3 transition, user page tables, process model, system call interface with pointer validation, ELF64 loader, init process and IPC.
+Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, calls for write (with user pointer and length checks), exit, getpid, yield, sleep and hwid (goes through the privacy engine), a flat binary ring 3 demo program loaded into a user code page, and self tests under BIOS, UEFI and 5 level paging.
+
+Remaining: ELF64 loader, multiple processes, address space teardown on exit, fork, exec, wait, IPC, general user memory copy helpers, a test of timer preemption during a long ring 3 loop, and per process capabilities.
 
 ## Phase 8: storage and filesystems (planned)
 

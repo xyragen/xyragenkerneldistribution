@@ -22,6 +22,10 @@ ifeq ($(CONFIG_PRIVACY),y)
 else
 KERNEL_SRC := $(filter-out src/kernel/privacy/%,$(KERNEL_SRC))
 endif
+ifeq ($(CONFIG_USERSPACE),y)
+else
+KERNEL_SRC := $(filter-out src/kernel/userspace/%,$(KERNEL_SRC))
+endif
 KERNEL_OBJ := $(patsubst src/kernel/%.asm,$(BUILD)/kernel/%.o,$(KERNEL_SRC))
 KERNEL_BIN := $(BUILD)/kernel.bin
 EFI_BIN := $(BUILD)/bootx64.efi
@@ -46,6 +50,11 @@ olddefconfig:
 
 menuconfig:
 	$(PYTHON) tools/kconfig.py menuconfig
+
+$(BUILD)/userDemo.bin: src/user/demo.asm src/kernel/include/userspace.inc | $(BUILD)
+	$(NASM) -f bin -I src/kernel/include -o $@ $<
+
+$(BUILD)/kernel/userspace/user.o: $(BUILD)/userDemo.bin
 
 $(BUILD)/kernel/%.o: src/kernel/%.asm $(BUILD)/config.inc
 	@mkdir -p $(dir $@)

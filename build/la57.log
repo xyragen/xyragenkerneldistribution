@@ -5,10 +5,12 @@ e820 entries: 9
 cpu: AuthenticAMD QEMU TCG CPU version 2.5+
 [PASS] e820 map
 memory: usable 255 MiB, highest 0x0000010000000000
-pmm: 65503 pages, 312 used
-paging: 5 level, cr3 0x0000000000138000
+pmm: 65503 pages, 313 used
+paging: 5 level, cr3 0x0000000000139000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
+privacy: policy engine ready
+userspace: ring 3 ready
 [PASS] cpu vendor
 [PASS] cpu features
 [PASS] rdtsc
@@ -38,4 +40,12 @@ scheduler: ready
 [PASS] sched normal fairness
 [PASS] sched sleep and wake
 [PASS] sched mutex inheritance
-selftest: 31 passed, 0 failed
+[PASS] privacy default deny
+[PASS] privacy rule priority
+[PASS] privacy rule table
+[PASS] privacy audit ring
+[PASS] user address space
+user: hello from ring 3
+user: ring 3 checks ok
+[PASS] user ring 3 syscalls
+selftest: 37 passed, 0 failed

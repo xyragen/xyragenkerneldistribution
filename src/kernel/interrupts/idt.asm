@@ -17,6 +17,7 @@ extern picSendEoi
 extern picRemap
 extern picUnmask
 extern timerHandler
+extern syscallDispatch
 
 section .bss
 alignb 16
@@ -66,6 +67,10 @@ idtInit:
     shl r8, 32
     or rdx, r8
     mov r8, 0x8E
+    cmp ecx, 0x80
+    jne .dplOk
+    mov r8, 0xEE
+.dplOk:
     shl r8, 40
     or rdx, r8
     mov r8, rax
@@ -103,10 +108,18 @@ interruptDispatch:
     push rbx
     mov rbx, rdi
     mov eax, [rbx + REGS_VECTOR]
+    cmp eax, 0x80
+    je .syscall
     cmp eax, 32
     jb .exception
     cmp eax, 48
     jb .irq
+    xor eax, eax
+    pop rbx
+    ret
+.syscall:
+    mov rdi, rbx
+    call syscallDispatch
     xor eax, eax
     pop rbx
     ret

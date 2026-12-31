@@ -8,6 +8,7 @@
 %include "config.inc"
 
 global kernelMain
+global kernelStack
 global kernelStackTop
 
 extern consoleInit
@@ -39,6 +40,7 @@ extern timerHz
 extern schedulerInit
 extern privacyInit
 extern runPrivacyTests
+extern runUserTests
 extern testPass
 extern testFail
 extern testFinish
@@ -75,6 +77,7 @@ msgHz: db " Hz", 10, 0
 msgScheduler: db "scheduler: ready", 10, 0
 msgReady: db "kernel ready", 10, 0
 msgPrivacy: db "privacy: policy engine ready", 10, 0
+msgUserspace: db "userspace: ring 3 ready", 10, 0
 msgNoUsable: db "no usable memory", 10, 0
 testBootInfo: db "bootInfo", 0
 testE820: db "e820 map", 0
@@ -228,6 +231,10 @@ kernelMain:
     lea rdi, [rel msgPrivacy]
     call kprint
 %endif
+%if CONFIG_USERSPACE
+    lea rdi, [rel msgUserspace]
+    call kprint
+%endif
 
 %if CONFIG_SELFTEST
     call runCpuTests
@@ -239,6 +246,9 @@ kernelMain:
     call runSchedulerTests
 %if CONFIG_PRIVACY
     call runPrivacyTests
+%endif
+%if CONFIG_USERSPACE
+    call runUserTests
 %endif
     call testFinish
 %else
