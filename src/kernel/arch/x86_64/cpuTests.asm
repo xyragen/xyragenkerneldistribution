@@ -10,14 +10,19 @@ extern testFail
 extern cpuVendor
 extern cpuMaxLeaf
 extern cpuFeaturesEdx
+extern cpuHasSmep
+extern cpuHasSmap
 extern rdtscRead
+extern readCr4
 
 section .rodata
 nameVendor: db "cpu vendor", 0
 nameFeatures: db "cpu features", 0
+nameHarden: db "cpu smep smap", 0
 nameTsc: db "rdtsc", 0
 reasonVendor: db "empty vendor string", 0
 reasonFeatures: db "no basic feature leaf", 0
+reasonHarden: db "smep or smap reported but cr4 bit clear", 0
 reasonTsc: db "time stamp counter did not advance", 0
 
 section .text
@@ -51,6 +56,27 @@ runCpuTests:
     lea rsi, [rel reasonFeatures]
     call testFail
 .featDone:
+
+    call readCr4
+    mov rbx, rax
+    cmp byte [rel cpuHasSmep], 0
+    je .noSmep
+    test rbx, 1 << 20
+    jz .hardenFail
+.noSmep:
+    cmp byte [rel cpuHasSmap], 0
+    je .noSmap
+    test rbx, 1 << 21
+    jz .hardenFail
+.noSmap:
+    lea rdi, [rel nameHarden]
+    call testPass
+    jmp .hardenDone
+.hardenFail:
+    lea rdi, [rel nameHarden]
+    lea rsi, [rel reasonHarden]
+    call testFail
+.hardenDone:
 
     call rdtscRead
     mov rbx, rax

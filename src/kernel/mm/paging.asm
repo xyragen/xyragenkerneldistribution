@@ -10,12 +10,16 @@ global pagingTranslate
 global pagingMapPage
 global pagingUnmapPage
 global pagingMap2m
+global pagingGetEntry
 global pagingRoot
 global pagingLevel
 global pagingNxFlag
 
 extern pmmAllocPage
 extern memHighestUsable
+extern __kernel_start
+extern __rodata_start
+extern __data_start
 extern __kernel_end
 extern cpuExtEdx
 
@@ -93,7 +97,76 @@ pagingInit:
 .mapDone:
     mov rax, [rel pagingRoot]
     mov cr3, rax
+    call pagingProtectKernel
+    test eax, eax
+    jnz .fail
     mov byte [rel pagingReady], 1
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; pagingProtectKernel(): makes kernel text read only and executable, rodata
+; read only with NX, and data plus bss writable with NX. Returns eax 0 ok.
+pagingProtectKernel:
+    push rbx
+    push r12
+    mov r12, [rel pagingNxFlag]
+    lea rdi, [rel __kernel_start]
+    lea rsi, [rel __rodata_start]
+    xor edx, edx
+    call pagingProtectRange
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel __rodata_start]
+    lea rsi, [rel __data_start]
+    mov rdx, r12
+    call pagingProtectRange
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel __data_start]
+    lea rsi, [rel __kernel_end]
+    add rsi, 0xFFF
+    and rsi, -0x1000
+    mov rdx, r12
+    or rdx, 2
+    call pagingProtectRange
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; pagingProtectRange(rdi = start va, rsi = end va, rdx = flags) -> eax 0 ok.
+pagingProtectRange:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov rbx, rsi
+    mov r13, rdx
+.loop:
+    cmp r12, rbx
+    jae .ok
+    mov rdi, r12
+    mov rsi, r12
+    mov rdx, r13
+    call pagingMapPage
+    test eax, eax
+    jnz .fail
+    add r12, 0x1000
+    jmp .loop
+.ok:
     xor eax, eax
     jmp .out
 .fail:
@@ -368,6 +441,39 @@ pagingUnmapPage:
     pop r13
     pop r12
     pop rbx
+    ret
+
+; pagingGetEntry(rdi = virt) -> rax = leaf entry or 0 when not present.
+pagingGetEntry:
+    mov r8, [rel pagingRoot]
+    movzx r9d, byte [rel pagingLevel]
+.loop:
+    lea ecx, [r9 - 1]
+    imul ecx, ecx, 9
+    add ecx, 12
+    mov rax, rdi
+    shr rax, cl
+    and eax, 511
+    mov r10, [r8 + rax * 8]
+    test r10b, 1
+    jz .none
+    cmp r9d, 1
+    je .leaf
+    cmp r9d, 2
+    jne .down
+    test r10, 0x80
+    jnz .leaf
+.down:
+    mov r11, 0x000FFFFFFFFFF000
+    mov r8, r10
+    and r8, r11
+    dec r9d
+    jmp .loop
+.leaf:
+    mov rax, r10
+    ret
+.none:
+    xor eax, eax
     ret
 
 ; pagingTranslate(rdi = virt) -> rax = physical address or 0 when not present

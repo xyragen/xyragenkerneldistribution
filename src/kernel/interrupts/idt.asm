@@ -4,6 +4,7 @@
 ; Interrupt descriptor table, exception and IRQ stubs, and dispatch.
 
 %include "interrupts.inc"
+%include "config.inc"
 
 global idtInit
 global interruptsInit
@@ -18,6 +19,9 @@ extern picRemap
 extern picUnmask
 extern timerHandler
 extern syscallDispatch
+%if CONFIG_USERSPACE
+extern userFault
+%endif
 
 section .bss
 alignb 16
@@ -124,6 +128,14 @@ interruptDispatch:
     pop rbx
     ret
 .exception:
+%if CONFIG_USERSPACE
+    mov rax, [rbx + REGS_CS]
+    test al, 3
+    jz .kernelException
+    mov rdi, rbx
+    call userFault
+%endif
+.kernelException:
     mov rdi, rbx
     call exceptionHandler
     cli

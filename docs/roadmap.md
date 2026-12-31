@@ -12,7 +12,7 @@ CPU vendor, brand, feature detection and reporting, MSR and control register hel
 
 ## Phase 3: memory management (mostly done)
 
-Done: E820 copy, validation, sorting and merging; bitmap physical page allocator with reservations and zeroing; kernel page tables with map, unmap, translate, large page split and TLB flush; 4 level paging tested; 5 level paging activation on the BIOS path behind CONFIG_CPU_LA57, tested under QEMU with -cpu max; heap with split, coalesce, invalid free detection and growth; tests for all of these.
+Done: E820 copy, validation, sorting and merging; bitmap physical page allocator with reservations and zeroing; kernel page tables with map, unmap, translate, large page split and TLB flush; 4 level paging tested; 5 level paging activation on the BIOS path behind CONFIG_CPU_LA57, tested under QEMU with -cpu max; kernel page permissions at 4 KiB granularity with text read only, rodata read only and NX, data and bss writable and NX; heap with split, coalesce, invalid free detection and growth; tests for all of these.
 
 Remaining: page fault handling tests, per NUMA node allocation and reclaim.
 
@@ -38,7 +38,9 @@ Remaining: hardware access firewall, device binding rules, query hooks in the SM
 
 Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, an ELF64 loader for PT_LOAD segments with page level read, write and NX rights, calls for write, exit, getpid, yield, sleep, hwid (goes through the privacy engine), getticks, pipe create, write, read and close, fork and wait, eight kernel pipes of 512 bytes each, blocking pipe reads, page by page user copy helpers that reject unmapped pages, user address space teardown, a process table with exit status and child root cleanup, address space cloning for fork, an ELF64 ring 3 demo program that exercises all of these, a timer preemption test on a long ring 3 loop, and self tests under BIOS, UEFI and 5 level paging.
 
-Remaining: exec, pipes per process, per process capabilities, page fault recovery for user programs and process groups.
+Done: ring 3 exception handling that kills the faulting process with status 128 + vector and keeps the kernel running.
+
+Remaining: exec, pipes per process, per process capabilities, demand paging and process groups.
 
 ## Phase 8: drivers, storage and filesystems (partly done)
 
@@ -54,6 +56,8 @@ Ethernet, ARP, IPv4, IPv6, ICMP, UDP, TCP, DHCP, DNS, packet filter and multique
 
 USB, HID, audio, graphics, ACPI power and thermal management.
 
-## Phase 11: performance and hardening (planned)
+## Phase 11: performance and hardening (partly done)
 
-Benchmarks for syscall, context switch, packet and storage paths, kernel text and rodata write protection, SMEP and SMAP enforcement, guard pages, and 5 level paging verification.
+Done: kernel text and rodata write protection, NX for kernel data, heap and user pages, SMEP and SMAP enabled when CPUID reports them, tests for the page permissions and CR4 bits, 5 level paging verification under QEMU with -cpu max.
+
+Remaining: benchmarks for syscall, context switch, packet and storage paths, and guard pages.

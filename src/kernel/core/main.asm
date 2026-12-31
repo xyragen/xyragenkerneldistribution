@@ -21,6 +21,7 @@ extern bootInfoCopy
 extern e820Entries
 extern e820Count
 extern cpuDetect
+extern cpuEnableHardening
 extern cpuVendor
 extern cpuBrand
 extern e820Sanitize
@@ -211,6 +212,7 @@ kernelMain:
     mov edi, 10
     call consolePutChar
 
+    call cpuEnableHardening
     call heapInit
 
 %if CONFIG_PRIVACY

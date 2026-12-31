@@ -18,8 +18,8 @@ global longEntry
 extern kernelMain
 extern gdtPointer
 extern kernelStackTop
-extern __bss_start
-extern __bss_end
+extern __data_end
+extern __kernel_end
 
 section .text.entry
 
@@ -188,8 +188,8 @@ longEntry:
 .skipEarlyPaging:
 
     ; Clear BSS while still on the temporary stack at 0x90000.
-    lea rdi, [rel __bss_start]
-    lea rcx, [rel __bss_end]
+    lea rdi, [rel __data_end]
+    lea rcx, [rel __kernel_end]
     sub rcx, rdi
     xor eax, eax
     rep stosb

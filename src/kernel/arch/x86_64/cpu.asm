@@ -33,6 +33,8 @@ global msrWrite
 global rdtscRead
 global readCr3
 global writeCr3
+global readCr4
+global cpuEnableHardening
 
 section .bss
 alignb 4
@@ -211,4 +213,22 @@ readCr3:
 ; writeCr3(rdi = new CR3)
 writeCr3:
     mov cr3, rdi
+    ret
+
+readCr4:
+    mov rax, cr4
+    ret
+
+; cpuEnableHardening(): sets CR4.SMEP and CR4.SMAP when CPUID reports them.
+cpuEnableHardening:
+    mov rax, cr4
+    cmp byte [rel cpuHasSmep], 0
+    je .noSmep
+    or rax, 1 << 20
+.noSmep:
+    cmp byte [rel cpuHasSmap], 0
+    je .noSmap
+    or rax, 1 << 21
+.noSmap:
+    mov cr4, rax
     ret

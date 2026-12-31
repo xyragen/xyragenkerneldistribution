@@ -8,9 +8,11 @@ global runPagingTests
 extern testPass
 extern testFail
 extern pagingTranslate
+extern pagingGetEntry
 extern pagingMapPage
 extern pagingUnmapPage
 extern pagingLevel
+extern pagingNxFlag
 extern pmmAllocPage
 extern pmmFreePage
 
@@ -25,11 +27,13 @@ nameMap4k: db "paging map 4k", 0
 nameSplit: db "paging split large page", 0
 nameMissing: db "paging unmap missing", 0
 nameLevel: db "paging level", 0
+nameWx: db "kernel w^x", 0
 reasonIdentity: db "kernel address does not translate to itself", 0
 reasonMap4k: db "4k mapping failed or data mismatch", 0
 reasonSplit: db "large page split failed", 0
 reasonMissing: db "missing page reported mapped", 0
 reasonLevel: db "unexpected paging level", 0
+reasonWx: db "kernel text, rodata or data page permissions wrong", 0
 
 section .text
 runPagingTests:
@@ -157,10 +161,58 @@ runPagingTests:
 .levelOk:
     lea rdi, [rel nameLevel]
     call testPass
-    jmp .done
+    jmp .kernelTest
 .levelFail:
     lea rdi, [rel nameLevel]
     lea rsi, [rel reasonLevel]
+    call testFail
+
+.kernelTest:
+    ; Text page: read only, executable.
+    lea rdi, [rel runPagingTests]
+    call pagingGetEntry
+    test rax, rax
+    jz .wxFail
+    test al, 2
+    jnz .wxFail
+    mov rcx, [rel pagingNxFlag]
+    test rcx, rcx
+    jz .textOk
+    test rax, rcx
+    jnz .wxFail
+.textOk:
+    ; Rodata page: read only, NX when supported.
+    lea rdi, [rel nameLevel]
+    call pagingGetEntry
+    test rax, rax
+    jz .wxFail
+    test al, 2
+    jnz .wxFail
+    mov rcx, [rel pagingNxFlag]
+    test rcx, rcx
+    jz .roOk
+    test rax, rcx
+    jz .wxFail
+.roOk:
+    ; Data page: writable, NX when supported.
+    lea rdi, [rel pagingNxFlag]
+    call pagingGetEntry
+    test rax, rax
+    jz .wxFail
+    test al, 2
+    jz .wxFail
+    mov rcx, [rel pagingNxFlag]
+    test rcx, rcx
+    jz .dataOk
+    test rax, rcx
+    jz .wxFail
+.dataOk:
+    lea rdi, [rel nameWx]
+    call testPass
+    jmp .done
+.wxFail:
+    lea rdi, [rel nameWx]
+    lea rsi, [rel reasonWx]
     call testFail
 .done:
     pop rbx

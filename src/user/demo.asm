@@ -144,6 +144,39 @@ start:
     cmp rax, 7
     jne .failWait
 
+    ; A child that touches an unmapped page must die with status 128 + 14.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failFault
+    jnz .faultParent
+    mov rax, USER_BASE + 0x1F000
+    mov rax, [rax]
+    mov edi, 9
+    jmp .exit
+.faultParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 142
+    jne .failFault
+
+    ; A child that runs a privileged instruction must die with 128 + 13.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failFault
+    jnz .privParent
+    cli
+    mov edi, 10
+    jmp .exit
+.privParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 141
+    jne .failFault
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -178,6 +211,9 @@ start:
     jmp .exit
 .failWait:
     mov edi, 8
+    jmp .exit
+.failFault:
+    mov edi, 9
 .exit:
     mov eax, SYS_EXIT
     int 0x80

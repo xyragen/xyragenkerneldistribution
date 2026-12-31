@@ -12,9 +12,16 @@ SECTIONS
         *(.text.entry)
         *(.text*)
     }
-    .rodata ALIGN(16) : { *(.rodata*) }
-    .data ALIGN(16) : { *(.data*) }
-    .bss ALIGN(16) : {
+    .rodata ALIGN(0x1000) : {
+        __rodata_start = .;
+        *(.rodata*)
+    }
+    .data ALIGN(0x1000) : {
+        __data_start = .;
+        *(.data*)
+    }
+    __data_end = .;
+    .bss ALIGN(0x1000) : {
         __bss_start = .;
         *(.bss*)
         *(COMMON)
