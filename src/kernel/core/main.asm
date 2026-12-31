@@ -40,6 +40,8 @@ extern timerInit
 extern timerHz
 extern schedulerInit
 extern privacyInit
+extern vfsInit
+extern runFsTests
 extern runPrivacyTests
 extern runUserTests
 extern testPass
@@ -214,6 +216,7 @@ kernelMain:
 
     call cpuEnableHardening
     call heapInit
+    call vfsInit
 
 %if CONFIG_PRIVACY
     call privacyInit
@@ -253,6 +256,7 @@ kernelMain:
 %endif
 
 %if CONFIG_SELFTEST
+    call runFsTests
     call runCpuTests
     call runE820Tests
     call runPmmTests

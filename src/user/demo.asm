@@ -105,6 +105,63 @@ start:
     cmp rax, -1
     jne .failCopy
 
+    ; Ramfs: create and truncate a file, write it, close, reopen and read.
+    lea rdi, [rel fileName]
+    mov esi, fileNameEnd - fileName
+    mov edx, 1 | 2
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failFile
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel fileData]
+    mov edx, fileDataEnd - fileData
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, fileDataEnd - fileData
+    jne .failFile
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failFile
+    lea rdi, [rel fileName]
+    mov esi, fileNameEnd - fileName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failFile
+    mov r15, rax
+    lea rdi, [rel fileBuf]
+    mov ecx, 32
+    xor eax, eax
+    rep stosb
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 32
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, fileDataEnd - fileData
+    jne .failFile
+    lea rsi, [rel fileData]
+    lea rdi, [rel fileBuf]
+    mov ecx, fileDataEnd - fileData
+.fileCmp:
+    mov al, [rsi]
+    cmp al, [rdi]
+    jne .failFile
+    inc rsi
+    inc rdi
+    dec ecx
+    jnz .fileCmp
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failFile
+
     mov eax, SYS_YIELD
     int 0x80
     mov edi, 2
@@ -214,6 +271,9 @@ start:
     jmp .exit
 .failFault:
     mov edi, 9
+    jmp .exit
+.failFile:
+    mov edi, 11
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -226,7 +286,12 @@ msgPipe: db "pid through pipe"
 msgPipeEnd:
 msgOk: db "user: ring 3 checks ok", 10
 msgOkEnd:
+fileName: db "demo.txt"
+fileNameEnd:
+fileData: db "hello ramfs"
+fileDataEnd:
 
 section .bss
 alignb 8
 pipeBuf: resb 32
+fileBuf: resb 32

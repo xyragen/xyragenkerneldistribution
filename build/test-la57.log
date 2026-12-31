@@ -5,13 +5,14 @@ e820 entries: 9
 cpu: AuthenticAMD QEMU TCG CPU version 2.5+
 [PASS] e820 map
 memory: usable 255 MiB, highest 0x0000010000000000
-pmm: 65503 pages, 320 used
-paging: 5 level, cr3 0x0000000000140000
+pmm: 65503 pages, 324 used
+paging: 5 level, cr3 0x0000000000144000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
 userspace: ring 3 ready
 pci: bus 0 devices: 6
+[PASS] ramfs files
 [PASS] cpu vendor
 [PASS] cpu features
 [PASS] cpu smep smap
@@ -61,4 +62,4 @@ user: ring 3 checks ok
 user: hello from ring 3
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
-selftest: 47 passed, 0 failed
+selftest: 48 passed, 0 failed

@@ -38,15 +38,15 @@ Remaining: hardware access firewall, device binding rules, query hooks in the SM
 
 Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, an ELF64 loader for PT_LOAD segments with page level read, write and NX rights, calls for write, exit, getpid, yield, sleep, hwid (goes through the privacy engine), getticks, pipe create, write, read and close, fork and wait, eight kernel pipes of 512 bytes each, blocking pipe reads, page by page user copy helpers that reject unmapped pages, user address space teardown, a process table with exit status and child root cleanup, address space cloning for fork, an ELF64 ring 3 demo program that exercises all of these, a timer preemption test on a long ring 3 loop, and self tests under BIOS, UEFI and 5 level paging.
 
-Done: ring 3 exception handling that kills the faulting process with status 128 + vector and keeps the kernel running.
+Done: ring 3 exception handling that kills the faulting process with status 128 + vector and keeps the kernel running, per process file descriptor table and file system calls.
 
 Remaining: exec, pipes per process, per process capabilities, demand paging and process groups.
 
 ## Phase 8: drivers, storage and filesystems (partly done)
 
-Done: PCI configuration space reads through ports 0xCF8 and 0xCFC with bounds checks, bus scan with multifunction handling, and a privacy gated vendor and device read for PCI identifiers, with tests under BIOS and UEFI.
+Done: PCI configuration space reads through ports 0xCF8 and 0xCFC with bounds checks, bus scan with multifunction handling, and a privacy gated vendor and device read for PCI identifiers; a ramfs in-memory file system with create, lookup, write, read, truncate and size, 8 open file slots per process and open, close, read and write file system calls, with kernel and ring 3 tests under BIOS, UEFI and 5 level paging.
 
-Remaining: PCI device registry and driver binding rules, AHCI, NVMe, virtual filesystem interface, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
+Remaining: PCI device registry and driver binding rules, AHCI, NVMe, a general virtual filesystem layer with directories and paths, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 

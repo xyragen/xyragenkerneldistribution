@@ -8,6 +8,7 @@
 %include "userspace.inc"
 
 global procInit
+global procGet
 global procCreate
 global procExit
 global procWait
@@ -40,8 +41,8 @@ procInit:
     pop rdi
     ret
 
-; procFind(rdi = pid) -> rax = process pointer or 0.
-procFind:
+; procGet(rdi = pid) -> rax = process pointer or 0.
+procGet:
     lea rax, [rel processes]
     mov ecx, MAX_PROCESSES
 .loop:
@@ -81,6 +82,12 @@ procCreate:
     inc ecx
     jmp .find
 .found:
+    ; Clear the open file table of the reused slot.
+    mov rdi, rbx
+    add rdi, PROC_FDS
+    xor eax, eax
+    mov ecx, (PROC_FD_COUNT * PROC_FD_SIZE) / 8
+    rep stosq
     mov eax, [rel nextProcPid]
     lea edx, [eax + 1]
     mov [rel nextProcPid], edx
@@ -104,7 +111,7 @@ procCreate:
 
 ; procRemove(rdi = pid): frees the table slot without touching the root.
 procRemove:
-    call procFind
+    call procGet
     test rax, rax
     jz .done
     mov dword [rax + PROC_STATE], PROC_STATE_FREE
@@ -115,7 +122,7 @@ procRemove:
 ; with parent 0 reports its status through userTestStatus and frees its slot.
 procExit:
     push rbx
-    call procFind
+    call procGet
     test rax, rax
     jz .out
     mov rbx, rax
@@ -139,7 +146,7 @@ procWait:
     mov r13d, esi
 .retry:
     mov edi, r12d
-    call procFind
+    call procGet
     test rax, rax
     jz .fail
     cmp [rax + PROC_PARENT], r13d

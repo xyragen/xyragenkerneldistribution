@@ -19,6 +19,10 @@
 %define SYS_PIPE_CLOSE          11
 %define SYS_FORK                12
 %define SYS_WAIT                13
+%define SYS_OPEN                14
+%define SYS_CLOSE               15
+%define SYS_READ                16
+%define SYS_WRITE_FD            17
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000
@@ -35,7 +39,10 @@
 %define PROC_ROOT               16
 %define PROC_LEVEL              24
 %define PROC_OWNSROOT           28
-%define PROC_SIZE               32
+%define PROC_FDS                32
+%define PROC_FD_COUNT           8
+%define PROC_FD_SIZE            8
+%define PROC_SIZE               96
 
 %define PROC_STATE_FREE         0
 %define PROC_STATE_ALIVE        1

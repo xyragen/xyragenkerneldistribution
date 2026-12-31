@@ -10,6 +10,7 @@
 %include "userspace.inc"
 %include "privacy.inc"
 %include "scheduler.inc"
+%include "vfs.inc"
 
 global syscallDispatch
 
@@ -36,6 +37,12 @@ extern procCreate
 extern procExit
 extern procWait
 extern procRemove
+extern procGet
+extern vfsFind
+extern vfsCreate
+extern vfsTruncate
+extern vfsRead
+extern vfsWrite
 extern kmalloc
 extern kfree
 extern pagingLevel
@@ -100,6 +107,14 @@ syscallDispatch:
     je .fork
     cmp rax, SYS_WAIT
     je .wait
+    cmp rax, SYS_OPEN
+    je .open
+    cmp rax, SYS_CLOSE
+    je .close
+    cmp rax, SYS_READ
+    je .read
+    cmp rax, SYS_WRITE_FD
+    je .writeFd
     mov rax, -1
     jmp .ret
 
@@ -353,6 +368,208 @@ syscallDispatch:
     call procWait
     jmp .ret
 .waitBad:
+    mov rax, -1
+    jmp .ret
+
+.open:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .openBad
+    test r13, r13
+    jz .openBad
+    sub rsp, 32
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .openBadPop
+    mov rdi, rsp
+    mov rsi, r13
+    call vfsFind
+    test eax, eax
+    jns .openFound
+    test r14, O_CREATE
+    jz .openBadPop
+    mov rdi, rsp
+    mov rsi, r13
+    call vfsCreate
+    test eax, eax
+    js .openBadPop
+.openFound:
+    mov ebx, eax
+    test r14, O_TRUNC
+    jz .openNoTrunc
+    mov edi, ebx
+    call vfsTruncate
+.openNoTrunc:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .openBadPop
+    call procGet
+    test rax, rax
+    jz .openBadPop
+    mov rcx, rax
+    xor edx, edx
+.fdScan:
+    cmp edx, PROC_FD_COUNT
+    jae .openBadPop
+    mov r8d, edx
+    imul r8, r8, PROC_FD_SIZE
+    cmp dword [rcx + r8 + PROC_FDS], 0
+    je .fdFound
+    inc edx
+    jmp .fdScan
+.fdFound:
+    mov [rcx + r8 + PROC_FDS], ebx
+    mov dword [rcx + r8 + PROC_FDS + 4], 0
+    mov eax, edx
+    add rsp, 32
+    jmp .ret
+.openBadPop:
+    add rsp, 32
+.openBad:
+    mov rax, -1
+    jmp .ret
+
+.close:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .closeBad
+    call procGet
+    test rax, rax
+    jz .closeBad
+    mov edx, [r12 + REGS_RDI]
+    cmp edx, PROC_FD_COUNT
+    jae .closeBad
+    mov r8d, edx
+    imul r8, r8, PROC_FD_SIZE
+    cmp dword [rax + r8 + PROC_FDS], 0
+    je .closeBad
+    mov dword [rax + r8 + PROC_FDS], 0
+    mov dword [rax + r8 + PROC_FDS + 4], 0
+    xor eax, eax
+    jmp .ret
+.closeBad:
+    mov rax, -1
+    jmp .ret
+
+.read:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov rdi, r13
+    mov rsi, r14
+    mov edx, RAMFS_FILE_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .readBad
+    cmp ebx, PROC_FD_COUNT
+    jae .readBad
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .readBad
+    call procGet
+    test rax, rax
+    jz .readBad
+    mov rcx, rax
+    mov r8d, ebx
+    imul r8, r8, PROC_FD_SIZE
+    lea r15, [rcx + r8 + PROC_FDS]
+    mov edi, [r15]
+    test edi, edi
+    jz .readBad
+    sub rsp, 1024
+    mov esi, [r15 + 4]
+    mov rdx, rsp
+    mov ecx, r14d
+    call vfsRead
+    test eax, eax
+    js .readBadPop
+    test eax, eax
+    jz .readZero
+    mov r14d, eax
+    add [r15 + 4], eax
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, r13
+    mov rsi, rsp
+    mov rdx, r14
+    call userCopyToUser
+    test eax, eax
+    jnz .readBadPop
+    mov eax, r14d
+    add rsp, 1024
+    jmp .ret
+.readZero:
+    xor eax, eax
+    add rsp, 1024
+    jmp .ret
+.readBadPop:
+    add rsp, 1024
+.readBad:
+    mov rax, -1
+    jmp .ret
+
+.writeFd:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov rdi, r13
+    mov rsi, r14
+    mov edx, RAMFS_FILE_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .writeFdBad
+    cmp ebx, PROC_FD_COUNT
+    jae .writeFdBad
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .writeFdBad
+    call procGet
+    test rax, rax
+    jz .writeFdBad
+    mov rcx, rax
+    mov r8d, ebx
+    imul r8, r8, PROC_FD_SIZE
+    lea r15, [rcx + r8 + PROC_FDS]
+    mov edi, [r15]
+    test edi, edi
+    jz .writeFdBad
+    sub rsp, 1024
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, r13
+    mov rdx, r14
+    call userCopyFromUser
+    test eax, eax
+    jnz .writeFdBadPop
+    mov edi, [r15]
+    mov esi, [r15 + 4]
+    mov rdx, rsp
+    mov ecx, r14d
+    call vfsWrite
+    test eax, eax
+    js .writeFdBadPop
+    add [r15 + 4], eax
+    add rsp, 1024
+    jmp .ret
+.writeFdBadPop:
+    add rsp, 1024
+.writeFdBad:
     mov rax, -1
     jmp .ret
 
