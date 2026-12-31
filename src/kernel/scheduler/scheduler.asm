@@ -724,6 +724,7 @@ threadCreate:
     mov qword [r10 + THREAD_PREV], 0
     mov qword [r10 + THREAD_WAITMUTEX], 0
     mov qword [r10 + THREAD_WAITNEXT], 0
+    mov qword [r10 + THREAD_PROC], 0
     mov rax, [rel pagingRoot]
     mov [r10 + THREAD_CR3], rax
 

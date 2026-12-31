@@ -17,18 +17,32 @@ extern consolePutChar
 extern threadYield
 extern threadSleep
 extern threadExit
+extern threadCreate
 extern privacyCheck
 extern currentThread
 extern userBase
 extern userTestStatus
 extern userCopyFromUser
 extern userCopyToUser
+extern userSpaceClone
+extern userSpaceDestroy
+extern userForkEntry
 extern pipeCreate
 extern pipeWrite
 extern pipeRead
 extern pipeReadBlocking
 extern pipeClose
+extern procCreate
+extern procExit
+extern procWait
+extern procRemove
+extern kmalloc
+extern kfree
+extern pagingLevel
 extern timerTicks
+
+section .rodata
+strForkChild: db "fork-child", 0
 
 section .text
 
@@ -82,6 +96,10 @@ syscallDispatch:
     je .ticks
     cmp rax, SYS_PIPE_CLOSE
     je .pipeClose
+    cmp rax, SYS_FORK
+    je .fork
+    cmp rax, SYS_WAIT
+    je .wait
     mov rax, -1
     jmp .ret
 
@@ -106,6 +124,8 @@ syscallDispatch:
     mov edx, 256
 .writeLenOk:
     mov r15, rdx
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
     mov rdi, rsp
     lea rsi, [rbx + r14]
     call userCopyFromUser
@@ -135,8 +155,17 @@ syscallDispatch:
     jmp .ret
 
 .exit:
-    mov eax, [r12 + REGS_RDI]
-    mov [rel userTestStatus], eax
+    mov r13d, [r12 + REGS_RDI]
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .exitNoProc
+    mov esi, r13d
+    call procExit
+    jmp .exitThread
+.exitNoProc:
+    mov [rel userTestStatus], r13d
+.exitThread:
     xor edi, edi
     call threadExit
 .halt:
@@ -146,7 +175,12 @@ syscallDispatch:
 
 .getpid:
     mov rax, [rel currentThread]
-    mov eax, [rax + THREAD_TID]
+    mov ecx, [rax + THREAD_PROC]
+    test ecx, ecx
+    jnz .getpidDone
+    mov ecx, [rax + THREAD_TID]
+.getpidDone:
+    mov eax, ecx
     jmp .ret
 
 .yield:
@@ -189,6 +223,8 @@ syscallDispatch:
     test eax, eax
     jz .pipeBad
     sub rsp, 512
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
     mov rdi, rsp
     mov rsi, r13
     mov rdx, r14
@@ -226,6 +262,8 @@ syscallDispatch:
     mov r15, rax
     test rax, rax
     jz .pipeReadDone
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
     mov rdi, r13
     mov rsi, rsp
     mov rdx, r15
@@ -244,6 +282,78 @@ syscallDispatch:
 .pipeClose:
     mov edi, [r12 + REGS_RDI]
     call pipeClose
+    jmp .ret
+
+.fork:
+    mov rax, [rel currentThread]
+    mov r15d, [rax + THREAD_PROC]
+    test r15d, r15d
+    jz .forkBad
+    mov rdi, [rax + THREAD_CR3]
+    movzx esi, byte [rel pagingLevel]
+    call userSpaceClone
+    test rax, rax
+    jz .forkBad
+    mov r13, rax
+    mov edi, 192
+    call kmalloc
+    test rax, rax
+    jz .forkFreeRoot
+    mov r14, rax
+    mov rdi, r14
+    mov rsi, r12
+    mov ecx, 22
+    cld
+    rep movsq
+    mov qword [r14 + REGS_RAX], 0
+    mov rdi, r13
+    movzx esi, byte [rel pagingLevel]
+    mov edx, r15d
+    mov ecx, 1
+    call procCreate
+    test eax, eax
+    js .forkFreeFrame
+    mov r15d, eax
+    mov [r14 + 176], rax
+    mov [r14 + 184], r13
+    lea rdi, [rel strForkChild]
+    lea rsi, [rel userForkEntry]
+    mov rdx, r14
+    mov ecx, THREAD_POLICY_NORMAL
+    mov r8d, NORMAL_PRIORITY_DEFAULT
+    xor r9d, r9d
+    call threadCreate
+    test eax, eax
+    js .forkThreadFail
+    mov eax, r15d
+    jmp .ret
+.forkThreadFail:
+    mov edi, r15d
+    call procRemove
+    mov rdi, r14
+    call kfree
+.forkFreeRoot:
+    mov rdi, r13
+    movzx esi, byte [rel pagingLevel]
+    call userSpaceDestroy
+.forkBad:
+    mov rax, -1
+    jmp .ret
+.forkFreeFrame:
+    mov rdi, r14
+    call kfree
+    jmp .forkFreeRoot
+
+.wait:
+    mov rax, [rel currentThread]
+    mov esi, [rax + THREAD_PROC]
+    test esi, esi
+    jz .waitBad
+    mov rdi, [r12 + REGS_RDI]
+    call procWait
+    jmp .ret
+.waitBad:
+    mov rax, -1
     jmp .ret
 
 .ticks:

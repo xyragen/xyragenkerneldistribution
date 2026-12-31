@@ -54,7 +54,8 @@
 %define THREAD_WAITMUTEX        136
 %define THREAD_WAITNEXT         144
 %define THREAD_CR3              152
-%define THREAD_STRUCT_SIZE      160
+%define THREAD_PROC             160
+%define THREAD_STRUCT_SIZE      168
 
 %define MUTEX_OWNER             0
 %define MUTEX_WAITHEAD          8

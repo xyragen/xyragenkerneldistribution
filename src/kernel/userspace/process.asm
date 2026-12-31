@@ -1,0 +1,170 @@
+; Copyright (C) 2026 Xyragen
+; SPDX-License-Identifier: GPL-3.0-or-later
+
+; User process table. Each entry keeps the pid, parent pid, state, exit
+; status and the user page root. Forked children own their root; wait
+; collects the exit status and frees the root.
+
+%include "userspace.inc"
+
+global procInit
+global procCreate
+global procExit
+global procWait
+global procRemove
+
+extern userSpaceDestroy
+extern userTestStatus
+extern threadSleep
+
+section .bss
+alignb 16
+processes: resb MAX_PROCESSES * PROC_SIZE
+alignb 4
+nextProcPid: resd 1
+
+section .text
+
+; procInit(): clears the process table and resets the pid counter.
+procInit:
+    push rdi
+    push rcx
+    push rax
+    lea rdi, [rel processes]
+    xor eax, eax
+    mov ecx, (MAX_PROCESSES * PROC_SIZE) / 8
+    rep stosq
+    mov dword [rel nextProcPid], 1
+    pop rax
+    pop rcx
+    pop rdi
+    ret
+
+; procFind(rdi = pid) -> rax = process pointer or 0.
+procFind:
+    lea rax, [rel processes]
+    mov ecx, MAX_PROCESSES
+.loop:
+    cmp dword [rax + PROC_STATE], PROC_STATE_FREE
+    je .next
+    cmp [rax + PROC_PID], edi
+    je .found
+.next:
+    add rax, PROC_SIZE
+    dec ecx
+    jnz .loop
+    xor eax, eax
+    ret
+.found:
+    ret
+
+; procCreate(rdi = root, esi = level, edx = parent pid, ecx = owns root)
+; -> eax = pid or -1.
+procCreate:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    mov r15d, ecx
+    lea rbx, [rel processes]
+    xor ecx, ecx
+.find:
+    cmp ecx, MAX_PROCESSES
+    jae .fail
+    cmp dword [rbx + PROC_STATE], PROC_STATE_FREE
+    je .found
+    add rbx, PROC_SIZE
+    inc ecx
+    jmp .find
+.found:
+    mov eax, [rel nextProcPid]
+    lea edx, [eax + 1]
+    mov [rel nextProcPid], edx
+    mov [rbx + PROC_PID], eax
+    mov dword [rbx + PROC_STATE], PROC_STATE_ALIVE
+    mov [rbx + PROC_PARENT], r14d
+    mov dword [rbx + PROC_EXIT], 0
+    mov [rbx + PROC_ROOT], r12
+    mov [rbx + PROC_LEVEL], r13d
+    mov [rbx + PROC_OWNSROOT], r15d
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; procRemove(rdi = pid): frees the table slot without touching the root.
+procRemove:
+    call procFind
+    test rax, rax
+    jz .done
+    mov dword [rax + PROC_STATE], PROC_STATE_FREE
+.done:
+    ret
+
+; procExit(rdi = pid, esi = status): marks the process a zombie. A process
+; with parent 0 reports its status through userTestStatus and frees its slot.
+procExit:
+    push rbx
+    call procFind
+    test rax, rax
+    jz .out
+    mov rbx, rax
+    mov [rbx + PROC_EXIT], esi
+    mov dword [rbx + PROC_STATE], PROC_STATE_ZOMBIE
+    cmp dword [rbx + PROC_PARENT], 0
+    jne .out
+    mov [rel userTestStatus], esi
+    mov dword [rbx + PROC_STATE], PROC_STATE_FREE
+.out:
+    pop rbx
+    ret
+
+; procWait(rdi = pid, esi = parent pid) -> eax = exit status or -1.
+; Sleeps one tick while the child is alive. Frees the child root and slot.
+procWait:
+    push rbx
+    push r12
+    push r13
+    mov r12d, edi
+    mov r13d, esi
+.retry:
+    mov edi, r12d
+    call procFind
+    test rax, rax
+    jz .fail
+    cmp [rax + PROC_PARENT], r13d
+    jne .fail
+    cmp dword [rax + PROC_STATE], PROC_STATE_ZOMBIE
+    jne .wait
+    mov rbx, rax
+    mov r12d, [rbx + PROC_EXIT]
+    cmp dword [rbx + PROC_OWNSROOT], 0
+    je .freeSlot
+    mov rdi, [rbx + PROC_ROOT]
+    mov esi, [rbx + PROC_LEVEL]
+    call userSpaceDestroy
+.freeSlot:
+    mov dword [rbx + PROC_STATE], PROC_STATE_FREE
+    mov eax, r12d
+    jmp .out
+.wait:
+    mov edi, 1
+    call threadSleep
+    jmp .retry
+.fail:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret

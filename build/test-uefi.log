@@ -57,7 +57,8 @@ user: ring 3 checks ok
 [PASS] user ring 3 syscalls
 [PASS] user memory copy
 [PASS] user address space destroy
+[PASS] user process table
 user: hello from ring 3
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
-selftest: 44 passed, 0 failed
+selftest: 45 passed, 0 failed

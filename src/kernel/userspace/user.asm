@@ -8,8 +8,10 @@
 
 %include "userspace.inc"
 %include "scheduler.inc"
+%include "interrupts.inc"
 
 global userSpaceCreate
+global userSpaceClone
 global userSpaceDestroy
 global userLoadElf
 global userPrepare
@@ -18,6 +20,7 @@ global userTranslate
 global userCopyFromUser
 global userCopyToUser
 global userThreadEntry
+global userForkEntry
 global userRoot
 global userBase
 global userDemoElf
@@ -35,6 +38,10 @@ extern threadCreate
 extern threadSleep
 extern currentThread
 extern pipeInit
+extern procInit
+extern procCreate
+extern kmalloc
+extern kfree
 
 section .bss
 alignb 8
@@ -44,6 +51,7 @@ userDemoEntry: resq 1
 userDemoStack: resq 1
 userTestStatus: resd 1
 userTestPid: resd 1
+userDemoProcPid: resd 1
 
 section .rodata
 align 16
@@ -54,8 +62,8 @@ strDemo: db "user-demo", 0
 
 section .text
 
-; userSpaceCreate() -> rax = new page root physical address, 0 on failure.
-userSpaceCreate:
+; userSpaceAlloc() -> rax = new page root physical address, 0 on failure.
+userSpaceAlloc:
     push rbx
     push r12
     push r13
@@ -104,9 +112,6 @@ userSpaceCreate:
     mov [r13], rax
 
 .ready:
-    mov rax, USER_BASE
-    mov [rel userBase], rax
-    mov [rel userRoot], r13
     mov rax, r13
     jmp .out
 .fail:
@@ -114,6 +119,19 @@ userSpaceCreate:
 .out:
     pop r13
     pop r12
+    pop rbx
+    ret
+
+; userSpaceCreate() -> rax = new page root, and sets the user root globals.
+userSpaceCreate:
+    push rbx
+    call userSpaceAlloc
+    test rax, rax
+    jz .out
+    mov rcx, USER_BASE
+    mov [rel userBase], rcx
+    mov [rel userRoot], rax
+.out:
     pop rbx
     ret
 
@@ -320,6 +338,7 @@ userPrepare:
     push r12
     push r13
     call pipeInit
+    call procInit
     call userSpaceCreate
     test rax, rax
     jz .fail
@@ -447,6 +466,157 @@ userSpaceDestroy:
     pop rbx
     ret
 
+; userCloneTree(rdi = source table, esi = level (3, 2, 1), rdx = dst root,
+; ecx = dst root level, r8 = virtual base for slot 0) -> eax = 0 ok, -1 fail.
+; Copies every present page into a new page in the destination space.
+userCloneTree:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+    mov r15d, ecx
+    mov rbp, r8
+    xor ebx, ebx
+.loop:
+    cmp ebx, 512
+    jae .ok
+    mov rax, [r12 + rbx * 8]
+    test al, 1
+    jz .next
+    mov rcx, 0x000FFFFFFFFFF000
+    mov rdx, rax
+    and rdx, rcx
+    cmp r13d, 1
+    je .leaf
+    cmp r13d, 3
+    jne .fromPd
+    mov rcx, rbx
+    shl rcx, 30
+    lea r8, [rbp + rcx]
+    jmp .descend
+.fromPd:
+    mov rcx, rbx
+    shl rcx, 21
+    lea r8, [rbp + rcx]
+.descend:
+    mov rdi, rdx
+    lea esi, [r13d - 1]
+    mov rdx, r14
+    mov ecx, r15d
+    call userCloneTree
+    test eax, eax
+    jnz .fail
+    jmp .next
+.leaf:
+    mov r9, 0x8000000000000002
+    and r9, rax
+    push r9
+    push rdx
+    call pmmAllocPage
+    pop rsi
+    pop r8
+    test rax, rax
+    jz .fail
+    push rax
+    push r8
+    mov rdi, rax
+    mov ecx, 512
+    cld
+    rep movsq
+    pop r8
+    pop rcx
+    mov rdx, rbx
+    shl rdx, 12
+    add rdx, rbp
+    mov rdi, r14
+    mov esi, r15d
+    call userMapPage
+    test eax, eax
+    jnz .fail
+.next:
+    inc ebx
+    jmp .loop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; userSpaceClone(rdi = source root, esi = root level) -> rax = new root or 0.
+; Copies every mapped user page with its read, write and NX rights.
+userSpaceClone:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    call userSpaceAlloc
+    test rax, rax
+    jz .fail
+    mov r14, rax
+    cmp r13d, 5
+    jne .four
+    mov rax, [r12]
+    test al, 1
+    jz .ok
+    mov rcx, 0x000FFFFFFFFFF000
+    mov rbx, rax
+    and rbx, rcx
+    mov rax, [rbx + 8]
+    test al, 1
+    jz .ok
+    mov rdi, rax
+    and rdi, rcx
+    jmp .pdpt
+.four:
+    mov rax, [r12 + 8]
+    test al, 1
+    jz .ok
+    mov rcx, 0x000FFFFFFFFFF000
+    mov rdi, rax
+    and rdi, rcx
+.pdpt:
+    mov esi, 3
+    mov rdx, r14
+    mov ecx, r13d
+    mov r8, USER_BASE
+    call userCloneTree
+    test eax, eax
+    jnz .destroyFail
+.ok:
+    mov rax, r14
+    jmp .out
+.destroyFail:
+    mov rdi, r14
+    mov esi, r13d
+    call userSpaceDestroy
+.fail:
+    xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; userValidateRange(rdi = user address, rsi = length) -> eax = 1 when the
 ; range is inside the user region.
 userValidateRange:
@@ -465,15 +635,17 @@ userValidateRange:
     xor eax, eax
     ret
 
-; userCopyFromUser(rdi = kernel destination, rsi = user source, rdx = length)
-; -> eax = 0 ok, -1 on a bad range or an unmapped user page. Copies through
-; the page tables page by page, so an unmapped page never faults the kernel.
+; userCopyFromUser(rdi = kernel destination, rsi = user source, rdx = length,
+; rcx = user root) -> eax = 0 ok, -1 on a bad range or an unmapped user page.
+; Copies through the page tables page by page, so a missing page never faults.
 userCopyFromUser:
+    push rbp
     push rbx
     push r12
     push r13
     push r14
     push r15
+    mov rbp, rcx
     mov r12, rdi
     mov r13, rsi
     mov r14, rdx
@@ -485,7 +657,7 @@ userCopyFromUser:
 .copyLoop:
     test r14, r14
     jz .ok
-    mov rdi, [rel userRoot]
+    mov rdi, rbp
     movzx esi, byte [rel pagingLevel]
     mov rdx, r13
     call userTranslate
@@ -521,16 +693,19 @@ userCopyFromUser:
     pop r13
     pop r12
     pop rbx
+    pop rbp
     ret
 
-; userCopyToUser(rdi = user destination, rsi = kernel source, rdx = length)
-; -> eax = 0 ok, -1 on a bad range or an unmapped user page.
+; userCopyToUser(rdi = user destination, rsi = kernel source, rdx = length,
+; rcx = user root) -> eax = 0 ok, -1 on a bad range or an unmapped user page.
 userCopyToUser:
+    push rbp
     push rbx
     push r12
     push r13
     push r14
     push r15
+    mov rbp, rcx
     mov r13, rdi
     mov r12, rsi
     mov r14, rdx
@@ -542,7 +717,7 @@ userCopyToUser:
 .copyLoop:
     test r14, r14
     jz .ok
-    mov rdi, [rel userRoot]
+    mov rdi, rbp
     movzx esi, byte [rel pagingLevel]
     mov rdx, r13
     call userTranslate
@@ -578,6 +753,7 @@ userCopyToUser:
     pop r13
     pop r12
     pop rbx
+    pop rbp
     ret
 
 ; userTranslate(rdi = root, esi = root level, rdx = va) -> rax = phys or 0.
@@ -630,6 +806,14 @@ userTranslate:
 userRunDemo:
     push rbx
     mov dword [rel userTestStatus], -1
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    xor edx, edx
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .fail
+    mov [rel userDemoProcPid], eax
     lea rdi, [rel strDemo]
     lea rsi, [rel userThreadEntry]
     xor edx, edx
@@ -663,6 +847,8 @@ userThreadEntry:
     mov rcx, [rel userRoot]
     mov [rax + THREAD_CR3], rcx
     mov cr3, rcx
+    mov ecx, [rel userDemoProcPid]
+    mov [rax + THREAD_PROC], ecx
     mov eax, [rax + THREAD_TID]
     mov [rel userTestPid], eax
     push qword 0x23
@@ -670,4 +856,42 @@ userThreadEntry:
     push qword 0x202
     push qword 0x1B
     push qword [rel userDemoEntry]
+    iretq
+
+; First code of a forked child thread. RDI points to a 192 byte frame: the
+; parent saved register frame (176 bytes), child pid at 176 and child root at
+; 184. Sets the thread proc and CR3, then returns to ring 3.
+userForkEntry:
+    cli
+    mov rbx, rdi
+    mov rax, [rel currentThread]
+    mov rcx, [rbx + 176]
+    mov [rax + THREAD_PROC], ecx
+    mov rcx, [rbx + 184]
+    mov [rax + THREAD_CR3], rcx
+    mov cr3, rcx
+    sub rsp, 176
+    mov rdi, rsp
+    mov rsi, rbx
+    mov ecx, 22
+    cld
+    rep movsq
+    mov rdi, rbx
+    call kfree
+    mov r15, [rsp + REGS_R15]
+    mov r14, [rsp + REGS_R14]
+    mov r13, [rsp + REGS_R13]
+    mov r12, [rsp + REGS_R12]
+    mov r11, [rsp + REGS_R11]
+    mov r10, [rsp + REGS_R10]
+    mov r9, [rsp + REGS_R9]
+    mov r8, [rsp + REGS_R8]
+    mov rbp, [rsp + REGS_RBP]
+    mov rdi, [rsp + REGS_RDI]
+    mov rsi, [rsp + REGS_RSI]
+    mov rdx, [rsp + REGS_RDX]
+    mov rcx, [rsp + REGS_RCX]
+    mov rbx, [rsp + REGS_RBX]
+    mov rax, [rsp + REGS_RAX]
+    add rsp, 136
     iretq

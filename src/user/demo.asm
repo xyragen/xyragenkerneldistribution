@@ -125,6 +125,25 @@ start:
     cmp rax, r14
     jbe .failTicks
 
+    ; Fork. The child exits with status 7; the parent collects it with wait.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failFork
+    jnz .parent
+    mov edi, 7
+    mov eax, SYS_EXIT
+    int 0x80
+.hangChild:
+    jmp .hangChild
+.parent:
+    mov r14, rax
+    mov rdi, r14
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 7
+    jne .failWait
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -153,6 +172,12 @@ start:
     jmp .exit
 .failClose:
     mov edi, 6
+    jmp .exit
+.failFork:
+    mov edi, 7
+    jmp .exit
+.failWait:
+    mov edi, 8
 .exit:
     mov eax, SYS_EXIT
     int 0x80

@@ -17,6 +17,8 @@
 %define SYS_PIPE_READ           9
 %define SYS_GETTICKS            10
 %define SYS_PIPE_CLOSE          11
+%define SYS_FORK                12
+%define SYS_WAIT                13
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000
@@ -24,5 +26,19 @@
 %define USER_REGION_SIZE        0x20000
 %define USER_WRITE_MAX          4096
 %define USER_PIPE_MAX           512
+
+%define MAX_PROCESSES           32
+%define PROC_PID                0
+%define PROC_STATE              4
+%define PROC_PARENT             8
+%define PROC_EXIT               12
+%define PROC_ROOT               16
+%define PROC_LEVEL              24
+%define PROC_OWNSROOT           28
+%define PROC_SIZE               32
+
+%define PROC_STATE_FREE         0
+%define PROC_STATE_ALIVE        1
+%define PROC_STATE_ZOMBIE       2
 
 %endif

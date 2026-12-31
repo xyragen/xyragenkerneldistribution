@@ -27,4 +27,4 @@ configs: default build configurations
 
 ## Status
 
-The kernel boots under BIOS and UEFI and runs 44 self tests covering boot info, E820, CPU detection, physical and virtual memory, the heap, interrupts, the PIT timer, spinlocks, the scheduler, PCI access, the privacy policy engine, ELF64 loading, user memory copy helpers, user address space teardown, ring 3 timer preemption and a ring 3 program that uses system calls and pipes. Build options come from a Kconfig style system in tools/kconfig.py. See docs/roadmap.md for what is done and what is planned.
+The kernel boots under BIOS and UEFI and runs 45 self tests covering boot info, E820, CPU detection, physical and virtual memory, the heap, interrupts, the PIT timer, spinlocks, the scheduler, PCI access, the privacy policy engine, ELF64 loading, user memory copy helpers, user address space teardown, a process table with fork and wait, ring 3 timer preemption and a ring 3 program that uses system calls and pipes. Build options come from a Kconfig style system in tools/kconfig.py. See docs/roadmap.md for what is done and what is planned.

@@ -25,6 +25,9 @@ extern userCopyToUser
 extern userTestStatus
 extern pagingLevel
 extern pmmUsedPages
+extern procCreate
+extern procExit
+extern procWait
 extern threadCreate
 extern threadSleep
 extern testPass
@@ -35,11 +38,13 @@ tSpace: db "user address space", 0
 tRing: db "user ring 3 syscalls", 0
 tCopy: db "user memory copy", 0
 tDestroy: db "user address space destroy", 0
+tProc: db "user process table", 0
 tPreempt: db "user ring 3 preemption", 0
 rSpace: db "user space create or map failed", 0
 rRing: db "user demo exit status not zero", 0
 rCopy: db "copy helper failed or accepted bad memory", 0
 rDestroy: db "user pages or tables were not released", 0
+rProc: db "process create, exit or wait failed", 0
 rPreempt: db "ring 3 loop was not preempted by a ready rt thread", 0
 thrNamePreempt: db "preempt", 0
 copyPattern: dq 0x1122334455667788
@@ -103,6 +108,9 @@ runUserTests:
     lea rdi, [rel tDestroy]
     lea rsi, [rel rSpace]
     call testFail
+    lea rdi, [rel tProc]
+    lea rsi, [rel rSpace]
+    call testFail
     lea rdi, [rel tPreempt]
     lea rsi, [rel rSpace]
     call testFail
@@ -125,6 +133,7 @@ runUserTests:
     sub rdi, 16
     lea rsi, [rel copyPattern]
     mov edx, 8
+    mov rcx, [rel userRoot]
     call userCopyToUser
     test eax, eax
     jnz .copyFail
@@ -132,6 +141,7 @@ runUserTests:
     mov rsi, [rel userDemoStack]
     sub rsi, 16
     mov edx, 8
+    mov rcx, [rel userRoot]
     call userCopyFromUser
     test eax, eax
     jnz .copyFail
@@ -141,12 +151,14 @@ runUserTests:
     lea rdi, [rel copyScratch]
     mov rsi, USER_BASE + 0x1F000
     mov edx, 8
+    mov rcx, [rel userRoot]
     call userCopyFromUser
     cmp eax, -1
     jne .copyFail
     lea rdi, [rel copyScratch]
     mov rsi, 0x100000
     mov edx, 8
+    mov rcx, [rel userRoot]
     call userCopyFromUser
     cmp eax, -1
     jne .copyFail
@@ -185,10 +197,40 @@ runUserTests:
     jne .destroyFail
     lea rdi, [rel tDestroy]
     call testPass
-    jmp .preemptTest
+    jmp .procTest
 .destroyFail:
     lea rdi, [rel tDestroy]
     lea rsi, [rel rDestroy]
+    call testFail
+
+.procTest:
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, 99
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .procFail
+    mov r12d, eax
+    mov edi, r12d
+    mov esi, 42
+    call procExit
+    mov edi, r12d
+    mov esi, 99
+    call procWait
+    cmp eax, 42
+    jne .procFail
+    mov edi, 0x12345
+    mov esi, 99
+    call procWait
+    cmp eax, -1
+    jne .procFail
+    lea rdi, [rel tProc]
+    call testPass
+    jmp .preemptTest
+.procFail:
+    lea rdi, [rel tProc]
+    lea rsi, [rel rProc]
     call testFail
 
 .preemptTest:
