@@ -1,27 +1,25 @@
-# Xyragen Kernel Distribution (XKD)
+# Xyragen Kernel Distribution
 
-XKD is an independent x86_64 monolithic kernel written entirely in NASM assembly. It has a custom bootloader for Legacy BIOS and UEFI, and targets low latency, high throughput, hardware privacy, and real time scheduling.
+XKD is an independent x86_64 monolithic kernel written entirely in NASM assembly. It has a custom bootloader for Legacy BIOS and UEFI. The kernel is licensed under GPL-3.0-or-later; see LICENSE.
 
-## Build
+## Build and run
 
-Requirements: nasm, GNU ld, objcopy, lld-link (LLVM), python3, qemu-system-x86_64, OVMF firmware for UEFI runs.
+Needed tools: nasm, GNU ld, objcopy, lld-link from LLVM, python3, qemu-system-x86_64, and OVMF firmware for UEFI runs.
 
-```
-make            # kernel, bootloader and build/xkd.img
-make run        # boot the image in QEMU (Legacy BIOS) with serial on stdio
-make run-uefi   # boot the image in QEMU with OVMF (UEFI)
-make test       # boot under BIOS and UEFI, check the self test summary
-make clean
-```
+make: builds the kernel, bootloader and build/xkd.img
+make run: boots the image in QEMU with Legacy BIOS and serial output on stdio
+make run-uefi: boots the image in QEMU with OVMF
+make test: boots under BIOS and UEFI and checks the self test summary
+make clean: removes build/
 
 ## Layout
 
-```
-docs/       architecture, roadmap and testing notes
-src/boot/   BIOS MBR and second stage, UEFI loader
-src/kernel/ kernel source (assembly only)
-tools/      image builder, Kconfig tool and test helpers
-tests/      QEMU boot tests
-```
+docs: architecture, roadmap and testing notes
+src/boot: BIOS MBR and second stage, UEFI loader
+src/kernel: kernel source, assembly only
+tools: image builder
+tests: QEMU boot test runner
 
-The kernel is licensed under GPL-3.0-or-later (see LICENSE).
+## Status
+
+The kernel boots under BIOS and UEFI and runs 31 self tests covering boot info, E820, CPU detection, physical and virtual memory, the heap, interrupts, the PIT timer and the scheduler. See docs/roadmap.md for what is done and what is planned.

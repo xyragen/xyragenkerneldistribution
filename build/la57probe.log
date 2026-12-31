@@ -1,0 +1,41 @@
+XKD kernel booting
+boot loader: bios
+e820 entries: 9
+[PASS] bootInfo
+cpu: AuthenticAMD QEMU TCG CPU version 2.5+
+[PASS] e820 map
+memory: usable 255 MiB, highest 0x0000010000000000
+pmm: 65503 pages, 312 used
+paging: 4 level, cr3 0x0000000000138000
+interrupts: on, timer: 1000 Hz
+scheduler: ready
+[PASS] cpu vendor
+[PASS] cpu features
+[PASS] rdtsc
+[PASS] e820 entry validity
+[PASS] e820 sorted
+[PASS] e820 usable memory
+[PASS] pmm stats
+[PASS] pmm alloc and free
+[PASS] pmm double free
+[PASS] pmm contiguous alloc
+[PASS] pmm reservations
+[PASS] paging identity map
+[PASS] paging map 4k
+[PASS] paging split large page
+[PASS] paging unmap missing
+[PASS] paging level
+[PASS] heap alloc and free
+[PASS] heap split and reuse
+[PASS] heap coalesce
+[PASS] heap invalid free
+[PASS] heap large growth
+[PASS] idt loaded
+[PASS] interrupt gate
+[PASS] timer ticks
+[PASS] sched rt priority order
+[PASS] sched deadline order
+[PASS] sched normal fairness
+[PASS] sched sleep and wake
+[PASS] sched mutex inheritance
+selftest: 31 passed, 0 failed

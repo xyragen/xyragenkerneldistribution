@@ -1,68 +1,53 @@
-# XKD development roadmap
+# XKD roadmap
 
-The kernel grows in phases. Each phase ends with a QEMU boot test that passes under Legacy BIOS and UEFI before moving on. Status reflects real, tested code only.
+The kernel grows in phases. Each phase ends with the QEMU boot tests passing under Legacy BIOS and UEFI. Status reflects tested code only.
 
-## Phase 1: boot foundation
-- [x] Architecture and design documents
-- [x] Hybrid disk image builder with FAT16 volume and BIOS MBR/stage two
-- [x] Legacy BIOS bootloader into the kernel entry
-- [x] UEFI application loader using boot services (file read, memory map, exit boot services)
-- [x] Kernel entry into long mode, BSS clear, stack, kernelMain
-- [x] Serial and VGA text console, panic output
+## Phase 1: boot foundation (done)
 
-## Phase 2: CPU and diagnostics
-- [ ] CPUID vendor, brand, feature detection and reporting
-- [ ] MSR and control register helpers
-- [ ] Panic register dump and exception decoding
-- [ ] Self test framework and QEMU boot test runner (BIOS + UEFI)
+Architecture and design notes are written. The hybrid disk image builder, FAT16 volume, BIOS MBR and stage two, UEFI loader, kernel entry into long mode, serial and VGA console and panic output are in place and tested.
 
-## Phase 3: memory management
-- [ ] E820 copy, validation and normalization
-- [ ] Bitmap physical page allocator with reservation and zeroing
-- [ ] Kernel page tables: map, unmap, translate, large page split, TLB flush
-- [ ] Kernel heap with split and coalesce
-- [ ] Page fault handling tests
+## Phase 2: CPU and diagnostics (done)
 
-## Phase 4: interrupts and timers
-- [ ] GDT/TSS, IDT with exception stubs
-- [ ] PIC remap, PIT timer, IRQ dispatch
-- [ ] APIC/x2APIC, TSC deadline timer, HPET/ACPI timer fallback
-- [ ] Spinlocks with IRQ save/restore
+CPU vendor, brand, feature detection and reporting, MSR and control register helpers, panic register dump, exception decoding and the QEMU boot test runner are in place. CPU tests cover vendor, basic features and RDTSC.
 
-## Phase 5: scheduler and threading
-- [ ] Thread create/exit/yield/sleep, context switch
-- [ ] Priority queues, normal multilevel feedback, FIFO/RR real time, deadline EDF
-- [ ] Priority inheritance mutex
-- [ ] Preemption on tick and reschedule checks
-- [ ] Affinity mask handling
+## Phase 3: memory management (mostly done)
 
-## Phase 6: configuration and privacy core
-- [ ] Kconfig parser and defconfig flow
-- [ ] Privacy policy engine and identifier access classes
-- [ ] Hardware access firewall core and audit ring
-- [ ] Per process capability model foundations (with userspace)
+Done: E820 copy, validation, sorting and merging; bitmap physical page allocator with reservations and zeroing; kernel page tables with map, unmap, translate, large page split and TLB flush; heap with split, coalesce, invalid free detection and growth; tests for all of these.
 
-## Phase 7: userspace and system calls
-- [ ] Ring 3 transition, user page tables, process model
-- [ ] System call interface and validation
-- [ ] ELF64 loader, init process, IPC primitives
+Remaining: 5 level paging activation on the BIOS path, page fault handling tests, per NUMA node allocation and reclaim.
 
-## Phase 8: storage and filesystems
-- [ ] PCIe enumeration, AHCI, NVMe
-- [ ] Virtual filesystem interface
-- [ ] ext4, FAT32, exFAT, NTFS, Btrfs, XFS drivers in that priority order
+## Phase 4: interrupts and timers (partly done)
 
-## Phase 9: networking
-- [ ] Ethernet, ARP, IPv4/IPv6, ICMP, UDP, TCP
-- [ ] DHCP, DNS, packet filter, multiqueue receive path
+Done: GDT and TSS with IST1, IDT with 256 exception and IRQ stubs, PIC remap, PIT timer at 1000 Hz, IRQ registration, panic on unhandled exceptions, tests for IDTR, software interrupt gate and timer ticks.
 
-## Phase 10: drivers and platform
-- [ ] USB, HID, audio, graphics
-- [ ] SMP bringup, APIC per CPU, CPU topology, hotplug
-- [ ] NUMA awareness, performance/efficiency core placement
-- [ ] ACPI power and thermal management
+Remaining: APIC and x2APIC, TSC deadline timer, HPET and ACPI timer fallback, spinlocks with IRQ save and restore.
 
-## Phase 11: performance and hardening
-- [ ] Benchmarks for syscall, context switch, packet and storage paths
-- [ ] Kernel text/rodata write protection, SMEP/SMAP enforcement
-- [ ] 5 level paging in the final page table builder
+## Phase 5: scheduler and threading (single CPU core done)
+
+Done: thread create, exit, yield and sleep; context switch; per priority real time FIFO and RR queues; deadline threads with earliest deadline first; normal threads with weighted virtual runtime; idle thread; preemption on tick, yield, sleep, block and exit; priority inheritance mutex with direct handoff; tests for real time order, deadline order, normal fairness, sleep and wake, and mutex inheritance.
+
+Remaining: SMP bringup and per CPU queues, load balancing, NUMA placement, performance and efficiency core placement, CPU affinity beyond the stored mask, CPU hotplug.
+
+## Phase 6: configuration and privacy core (planned)
+
+Kconfig-style configuration tool, privacy policy engine, identifier access classes, hardware access firewall core, audit ring and capability model foundations.
+
+## Phase 7: userspace and system calls (planned)
+
+Ring 3 transition, user page tables, process model, system call interface with pointer validation, ELF64 loader, init process and IPC.
+
+## Phase 8: storage and filesystems (planned)
+
+PCIe enumeration, AHCI, NVMe, virtual filesystem interface, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
+
+## Phase 9: networking (planned)
+
+Ethernet, ARP, IPv4, IPv6, ICMP, UDP, TCP, DHCP, DNS, packet filter and multiqueue receive path.
+
+## Phase 10: drivers and platform (planned)
+
+USB, HID, audio, graphics, ACPI power and thermal management.
+
+## Phase 11: performance and hardening (planned)
+
+Benchmarks for syscall, context switch, packet and storage paths, kernel text and rodata write protection, SMEP and SMAP enforcement, guard pages, and 5 level paging verification.
