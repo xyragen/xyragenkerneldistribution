@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Boots build/xkd.img under Legacy BIOS or UEFI and checks the self test summary.
+# Usage: tests/runQemu.sh [bios|uefi]
+
+set -u
+
+mode="${1:-bios}"
+image="${XKD_IMAGE:-build/xkd.img}"
+log="build/test-${mode}.log"
+qemu="${QEMU:-qemu-system-x86_64}"
+ovmf_code="${OVMF_CODE:-/usr/share/edk2/OvmfX64/OVMF_CODE.fd}"
+ovmf_vars="${OVMF_VARS:-/usr/share/edk2/OvmfX64/OVMF_VARS.fd}"
+
+common=(-machine q35 -m 256M -display none -serial stdio -no-reboot
+        -device isa-debug-exit,iobase=0x501,iosize=0x04)
+
+if [ "$mode" = "bios" ]; then
+    timeout 25 "$qemu" "${common[@]}" \
+        -drive format=raw,file="$image" > "$log" 2>&1
+    status=$?
+elif [ "$mode" = "uefi" ]; then
+    if [ ! -f "$ovmf_code" ] || [ ! -f "$ovmf_vars" ]; then
+        echo "test uefi: SKIP (OVMF firmware not found)"
+        exit 0
+    fi
+    cp "$ovmf_vars" build/OVMF_VARS.fd
+    timeout 45 "$qemu" "${common[@]}" \
+        -drive if=pflash,format=raw,readonly=on,file="$ovmf_code" \
+        -drive if=pflash,format=raw,file=build/OVMF_VARS.fd \
+        -drive format=raw,file="$image" > "$log" 2>&1
+    status=$?
+else
+    echo "usage: $0 [bios|uefi]" >&2
+    exit 2
+fi
+
+tr -d '\r' < "$log" | grep -E '^(XKD|\[PASS\]|\[FAIL\]|selftest:|PANIC)' || true
+
+if [ "$status" -eq 1 ] && grep -q 'selftest: .* 0 failed' "$log" \
+        && ! grep -q '^\[FAIL\]' "$log" && ! grep -q '^PANIC' "$log" \
+        && ! grep -q 'XKD UEFI loader error' "$log"; then
+    echo "test ${mode}: PASS"
+    exit 0
+fi
+
+echo "test ${mode}: FAIL (qemu status ${status})"
+tr -d '\r' < "$log" | tail -25
+exit 1

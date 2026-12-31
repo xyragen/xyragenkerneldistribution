@@ -1,0 +1,71 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+NASM ?= nasm
+LD ?= ld
+OBJCOPY ?= objcopy
+QEMU ?= qemu-system-x86_64
+PYTHON ?= python3
+LLD_LINK ?= lld-link
+
+BUILD := build
+INCLUDES := -I$(BUILD) -I src/kernel/include
+
+KERNEL_SRC := $(shell find src/kernel -name '*.asm')
+KERNEL_OBJ := $(patsubst src/kernel/%.asm,$(BUILD)/kernel/%.o,$(KERNEL_SRC))
+KERNEL_BIN := $(BUILD)/kernel.bin
+EFI_BIN := $(BUILD)/bootx64.efi
+FAT_IMG := $(BUILD)/fat.img
+XKD_IMG := $(BUILD)/xkd.img
+
+all: $(XKD_IMG)
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+$(BUILD)/kernel/%.o: src/kernel/%.asm
+	@mkdir -p $(dir $@)
+	$(NASM) -f elf64 $(INCLUDES) -o $@ $<
+
+$(BUILD)/kernel.elf: $(KERNEL_OBJ) src/kernel/linker.ld
+	$(LD) -m elf_x86_64 -z max-page-size=0x1000 -T src/kernel/linker.ld -o $@ $(KERNEL_OBJ)
+
+$(KERNEL_BIN): $(BUILD)/kernel.elf
+	$(OBJCOPY) -O binary $< $@
+
+$(BUILD)/efiLoader.obj: src/boot/uefi/efiLoader.asm | $(BUILD)
+	$(NASM) -f win64 -o $@ $<
+
+$(EFI_BIN): $(BUILD)/efiLoader.obj
+	$(LLD_LINK) -subsystem:efi_application -entry:efiMain -nodefaultlib -out:$@ $<
+
+$(FAT_IMG) $(BUILD)/kernelMeta.inc &: $(KERNEL_BIN) $(EFI_BIN) tools/buildImage.py
+	$(PYTHON) tools/buildImage.py pack --kernel $(KERNEL_BIN) --efi $(EFI_BIN) --out $(FAT_IMG) --inc $(BUILD)/kernelMeta.inc
+
+$(BUILD)/stage2.bin: src/boot/bios/stage2.asm src/kernel/include/bootInfo.inc $(BUILD)/kernelMeta.inc
+	$(NASM) -f bin $(INCLUDES) -o $@ $<
+
+$(BUILD)/mbr.bin: src/boot/bios/mbr.asm | $(BUILD)
+	$(NASM) -f bin -DSTAGE2_SECTORS=16 -o $@ $<
+
+$(XKD_IMG): $(FAT_IMG) $(BUILD)/mbr.bin $(BUILD)/stage2.bin tools/buildImage.py
+	$(PYTHON) tools/buildImage.py assemble --fat $(FAT_IMG) --mbr $(BUILD)/mbr.bin --stage2 $(BUILD)/stage2.bin --out $@
+
+run: $(XKD_IMG)
+	$(QEMU) -machine q35 -m 256M -drive format=raw,file=$(XKD_IMG) -serial stdio -display none -no-reboot
+
+run-uefi: $(XKD_IMG)
+	cp /usr/share/edk2/OvmfX64/OVMF_VARS.fd $(BUILD)/OVMF_VARS.fd
+	$(QEMU) -machine q35 -m 256M \
+		-drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/OvmfX64/OVMF_CODE.fd \
+		-drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
+		-drive format=raw,file=$(XKD_IMG) -serial stdio -display none -no-reboot
+
+test: $(XKD_IMG)
+	bash tests/runQemu.sh bios
+	bash tests/runQemu.sh uefi
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all run run-uefi test clean
