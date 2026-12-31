@@ -1,0 +1,11 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config TIMER_HZ
+    int "Timer interrupt frequency (Hz)"
+    range 50 5000
+    default 1000
+    depends on ARCH_X86_64
+    help
+      Programmed into PIT channel 0 at boot. Scheduler ticks and thread sleep
+      wakeups use this rate.

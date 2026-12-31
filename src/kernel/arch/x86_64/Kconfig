@@ -1,0 +1,16 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config ARCH_X86_64
+    bool "x86_64 architecture"
+    default y
+    help
+      Build XKD for x86_64 processors. This is the only supported architecture.
+
+config CPU_LA57
+    bool "Enable 5-level paging at boot when the CPU supports LA57"
+    depends on ARCH_X86_64
+    default n
+    help
+      The Legacy BIOS entry sets CR4.LA57 and builds 5-level page tables when
+      CPUID reports LA57. The UEFI path follows the firmware paging mode.

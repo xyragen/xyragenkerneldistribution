@@ -1,8 +1,0 @@
-XKD kernel booting
-boot loader: bios
-e820 entries: 9
-kernel base: 0x0000000000100000
-kernel bytes: 2184
-[PASS] bootInfo
-[PASS] e820 map
-selftest: 2 passed, 0 failed

@@ -1,0 +1,26 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config SCHED_NORMAL_SLICE
+    int "Normal thread time slice (ticks)"
+    range 1 50
+    default 3
+    depends on ARCH_X86_64
+    help
+      Ticks a normal thread may run before the scheduler preempts it.
+
+config SCHED_RR_SLICE
+    int "Round robin thread time slice (ticks)"
+    range 1 50
+    default 4
+    depends on ARCH_X86_64
+    help
+      Ticks a real time round robin thread may run before it is requeued.
+
+config SCHED_DEADLINE_SLICE
+    int "Deadline thread time slice (ticks)"
+    range 1 50
+    default 1
+    depends on ARCH_X86_64
+    help
+      Ticks a deadline thread may run before the scheduler preempts it.

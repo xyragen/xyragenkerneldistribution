@@ -12,9 +12,9 @@ CPU vendor, brand, feature detection and reporting, MSR and control register hel
 
 ## Phase 3: memory management (mostly done)
 
-Done: E820 copy, validation, sorting and merging; bitmap physical page allocator with reservations and zeroing; kernel page tables with map, unmap, translate, large page split and TLB flush; heap with split, coalesce, invalid free detection and growth; tests for all of these.
+Done: E820 copy, validation, sorting and merging; bitmap physical page allocator with reservations and zeroing; kernel page tables with map, unmap, translate, large page split and TLB flush; 4 level paging tested; 5 level paging activation on the BIOS path behind CONFIG_CPU_LA57, tested under QEMU with -cpu max; heap with split, coalesce, invalid free detection and growth; tests for all of these.
 
-Remaining: 5 level paging activation on the BIOS path, page fault handling tests, per NUMA node allocation and reclaim.
+Remaining: page fault handling tests, per NUMA node allocation and reclaim.
 
 ## Phase 4: interrupts and timers (partly done)
 
@@ -28,9 +28,11 @@ Done: thread create, exit, yield and sleep; context switch; per priority real ti
 
 Remaining: SMP bringup and per CPU queues, load balancing, NUMA placement, performance and efficiency core placement, CPU affinity beyond the stored mask, CPU hotplug.
 
-## Phase 6: configuration and privacy core (planned)
+## Phase 6: configuration and privacy core (partly done)
 
-Kconfig-style configuration tool, privacy policy engine, identifier access classes, hardware access firewall core, audit ring and capability model foundations.
+Done: Kconfig style configuration tool with defconfig, menuconfig, olddefconfig, depends on, select, ranges and generated NASM and make files; wired options for LA57, serial, VGA text, self tests, privacy, physical memory limit, timer rate and scheduler slices; privacy policy engine with six identifier classes, capability bits per class, allow and deny rules, default deny for non kernel subjects, a 32 entry audit ring and counters; self tests for the engine.
+
+Remaining: hardware access firewall, device binding rules, query hooks in the SMBIOS, ACPI, PCI, CPUID and MSR paths, and a per process capability model.
 
 ## Phase 7: userspace and system calls (planned)
 

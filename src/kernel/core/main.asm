@@ -5,6 +5,7 @@
 ; subsystems in dependency order and runs the self tests.
 
 %include "bootInfo.inc"
+%include "config.inc"
 
 global kernelMain
 global kernelStackTop
@@ -36,6 +37,8 @@ extern interruptsInit
 extern timerInit
 extern timerHz
 extern schedulerInit
+extern privacyInit
+extern runPrivacyTests
 extern testPass
 extern testFail
 extern testFinish
@@ -70,6 +73,9 @@ msgPagingFail: db "paging init failed", 10, 0
 msgInterrupts: db "interrupts: on, timer: ", 0
 msgHz: db " Hz", 10, 0
 msgScheduler: db "scheduler: ready", 10, 0
+msgReady: db "kernel ready", 10, 0
+msgPrivacy: db "privacy: policy engine ready", 10, 0
+msgNoUsable: db "no usable memory", 10, 0
 testBootInfo: db "bootInfo", 0
 testE820: db "e820 map", 0
 testPagingInit: db "paging init", 0
@@ -106,8 +112,10 @@ kernelMain:
     mov edi, 10
     call consolePutChar
 
+%if CONFIG_SELFTEST
     lea rdi, [rel testBootInfo]
     call testPass
+%endif
 
     lea rdi, [rel kernelStackTop]
     call gdtInit
@@ -141,6 +149,7 @@ kernelMain:
     dec ecx
     jmp .scan
 .scanDone:
+%if CONFIG_SELFTEST
     lea rdi, [rel testE820]
     test edx, edx
     jz .e820Fail
@@ -149,6 +158,10 @@ kernelMain:
 .e820Fail:
     lea rsi, [rel reasonNoUsable]
     call testFail
+%else
+    test edx, edx
+    jz .noUsableFail
+%endif
 
 .memInit:
     call pmmInit
@@ -193,8 +206,12 @@ kernelMain:
 
     call heapInit
 
+%if CONFIG_PRIVACY
+    call privacyInit
+%endif
+
     call interruptsInit
-    mov edi, 1000
+    mov edi, CONFIG_TIMER_HZ
     call timerInit
     call schedulerInit
     sti
@@ -207,7 +224,12 @@ kernelMain:
     call kprint
     lea rdi, [rel msgScheduler]
     call kprint
+%if CONFIG_PRIVACY
+    lea rdi, [rel msgPrivacy]
+    call kprint
+%endif
 
+%if CONFIG_SELFTEST
     call runCpuTests
     call runE820Tests
     call runPmmTests
@@ -215,20 +237,55 @@ kernelMain:
     call runHeapTests
     call runInterruptTests
     call runSchedulerTests
+%if CONFIG_PRIVACY
+    call runPrivacyTests
+%endif
     call testFinish
+%else
+    lea rdi, [rel msgReady]
+    call kprint
+.idle:
+    hlt
+    jmp .idle
+%endif
 
 .badBootInfo:
+%if CONFIG_SELFTEST
     lea rdi, [rel msgBadBootInfo]
     call kprint
     lea rdi, [rel testBootInfo]
     lea rsi, [rel reasonMagic]
     call testFail
     call testFinish
+%else
+    lea rdi, [rel msgBadBootInfo]
+    call kprint
+    jmp .haltForever
+%endif
 
 .pagingFail:
+%if CONFIG_SELFTEST
     lea rdi, [rel msgPagingFail]
     call kprint
     lea rdi, [rel testPagingInit]
     lea rsi, [rel reasonAlloc]
     call testFail
     call testFinish
+%else
+    lea rdi, [rel msgPagingFail]
+    call kprint
+    jmp .haltForever
+%endif
+
+%if CONFIG_SELFTEST == 0
+.noUsableFail:
+    lea rdi, [rel msgNoUsable]
+    call kprint
+    jmp .haltForever
+%endif
+
+.haltForever:
+    cli
+.haltLoop:
+    hlt
+    jmp .haltLoop

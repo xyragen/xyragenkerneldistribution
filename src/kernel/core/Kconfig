@@ -1,0 +1,21 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config SERIAL_16550
+    bool "COM1 16550 serial console"
+    default y
+    help
+      Send console output to COM1 at 115200 8N1. Disable for serial free builds.
+
+config VGA_TEXT
+    bool "VGA text mode console"
+    default y
+    help
+      Write console output to the VGA text buffer at 0xB8000.
+
+config SELFTEST
+    bool "Kernel self tests"
+    default y
+    help
+      Build the test modules, run them at the end of kernel startup and report
+      a summary. Disable for a normal boot that halts in the idle loop.

@@ -1,0 +1,11 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+mainmenu "XKD kernel configuration"
+
+source "src/kernel/arch/x86_64/Kconfig"
+source "src/kernel/core/Kconfig"
+source "src/kernel/mm/Kconfig"
+source "src/kernel/interrupts/Kconfig"
+source "src/kernel/scheduler/Kconfig"
+source "src/kernel/privacy/Kconfig"

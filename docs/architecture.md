@@ -2,7 +2,7 @@
 
 XKD is an independently developed x86_64 monolithic kernel written entirely in NASM assembly. It shares no code with Linux, BSD, or any other kernel. Build tools and tests live outside the kernel and may use other languages.
 
-The current tree boots under Legacy BIOS and UEFI, brings up CPU detection, memory management, interrupts, a timer and a scheduler, and runs 31 self tests under QEMU. Work that is not in the tree yet is marked planned.
+The current tree boots under Legacy BIOS and UEFI, brings up CPU detection, memory management, interrupts, a timer, a scheduler and the privacy policy engine, and runs 35 self tests under QEMU. Build options come from a Kconfig style configuration tool. Work that is not in the tree yet is marked planned.
 
 ## Goals and constraints
 
@@ -22,7 +22,10 @@ src/kernel/mm: E820, physical allocator, paging, heap and their tests
 src/kernel/interrupts: IDT, PIC, interrupt tests
 src/kernel/time: PIT timer
 src/kernel/scheduler: scheduler, mutex, context switch, scheduler tests
-tools: image builder
+src/kernel/privacy: privacy policy engine and tests
+Kconfig, src/kernel/*/Kconfig: configuration symbols
+configs: default configurations
+tools: image builder and configuration tool
 tests: QEMU boot test runner
 build: generated files (ignored)
 
@@ -84,7 +87,7 @@ Subsystem dependencies, from low to high: console feeds panic and everything els
 
 CPUID leaf 0 gives vendor and the maximum basic leaf. Leaf 1 gives base feature words. Leaf 7 gives structured extended features. Leaves 0x80000000 and 0x80000001 give extended features, and leaves 0x80000002 to 0x80000004 give the brand string.
 
-Long mode is mandatory and checked in the boot stub. Paging starts with 2 MiB pages so every long mode CPU works. NX is used only when CPUID reports it. LA57 is followed when firmware already enabled 5 level paging; the Legacy BIOS path can enable it when the kernel is built with the LA57 option, which is not wired to the build system yet. 1 GiB pages and PCID are detected but not used yet. APIC, x2APIC and TSC deadline timer are detected but the kernel still uses the 8259 PIC and PIT. SMP, CPU topology, performance and efficiency core placement and CPU hotplug are planned.
+Long mode is mandatory and checked in the boot stub. Paging starts with 2 MiB pages so every long mode CPU works. NX is used only when CPUID reports it. LA57 is followed when firmware already enabled 5 level paging. When built with CONFIG_CPU_LA57 the Legacy BIOS path enables 5 level paging if CPUID reports LA57; this booted and passed all tests under QEMU with -cpu max. 1 GiB pages and PCID are detected but not used yet. APIC, x2APIC and TSC deadline timer are detected but the kernel still uses the 8259 PIC and PIT. SMP, CPU topology, performance and efficiency core placement and CPU hotplug are planned.
 
 ## Memory management
 
@@ -126,9 +129,9 @@ Limits: there is one CPU. The affinity mask is stored and checked for CPU 0 only
 
 ## Privacy and security
 
-The hardware privacy subsystem and the hardware access firewall are planned and not in the tree yet. The threat model: assets are hardware identifiers (serial numbers, UUIDs, SMBIOS and DMI data, ACPI method results, PCI identifiers, identifying CPUID leaves and MSR values), sensors, and vendor agent interfaces such as management engine mailboxes. Adversaries are userspace programs that fingerprint the machine, compromised firmware that answers kernel queries with identifying data, and remote observers that correlate identifiers.
+A privacy policy engine is in the tree. The hardware access firewall, device query hooks and per process capabilities are planned. The threat model: assets are hardware identifiers (serial numbers, UUIDs, SMBIOS and DMI data, ACPI method results, PCI identifiers, identifying CPUID leaves and MSR values), sensors, and vendor agent interfaces such as management engine mailboxes. Adversaries are userspace programs that fingerprint the machine, compromised firmware that answers kernel queries with identifying data, and remote observers that correlate identifiers.
 
-The planned design is a kernel policy engine that classifies identifiers and checks every kernel query for SMBIOS, ACPI, PCI and CPUID identity data against per process capabilities and explicit allow rules, with default deny for raw hardware identifiers. Interfaces detected during enumeration stay unbound unless allowed. Audit records go to a ring buffer. The kernel can only control what the OS exposes; firmware controlled telemetry cannot be stopped while firmware owns the hardware, and the documentation will state that boundary.
+The policy engine classifies identifiers into six classes: HWID, ACPI, PCI, CPUID, MSR and SENSOR. Each class has one capability bit. privacyCheck(class, subject, capabilityMask) returns allow or deny. Explicit deny rules win over allow rules and capabilities. Without a rule, subject 0 (the kernel) is allowed and other subjects are allowed only with the matching capability; all other requests are denied. Rules are stored in a 32 entry table keyed by class and subject and can be added, updated or removed. Every decision is written to a 32 entry audit ring with class, subject, decision and sequence number, and allowed and denied totals are counted. The planned firewall uses the same policy engine at kernel query points for SMBIOS, ACPI, PCI, CPUID and MSR identity data and at device binding so that detected interfaces stay unbound unless allowed. The kernel can only control what the OS exposes; firmware controlled telemetry cannot be stopped while firmware owns the hardware.
 
 Planned security work: per process capability sets, device and MMIO access rules, kernel text and rodata write protection, SMEP and SMAP, guard pages and a syscall boundary with pointer validation when userspace exists.
 
@@ -138,8 +141,8 @@ Not in the tree yet. Planned designs will be documented when their implementatio
 
 ## Configuration
 
-A Kconfig-style configuration tool is planned and not in the tree yet. Current build values are constants in the source: PMM_MAX_MB in the physical allocator, slice lengths in the scheduler include, and the timer rate in kernelMain.
+The configuration system is tools/kconfig.py. Kconfig files under src/kernel declare symbols with bool, int or string type, prompt, default, range, help, depends on and select. Expressions support &&, ||, !, =, !=, parentheses, y, n and numbers. The tool resolves dependencies and selects, clamps integers to ranges, and writes build/.config, build/config.inc for NASM and build/config.mk for make. Files are only rewritten when their content changes, so unchanged configurations do not trigger a rebuild. make defconfig loads configs/x86_64_defconfig, make menuconfig prompts for each visible symbol and make olddefconfig keeps existing values and fills in new symbols. Wired options are ARCH_X86_64, CPU_LA57, SERIAL_16550, VGA_TEXT, SELFTEST, PRIVACY, MM_PMM_MAX_MB, TIMER_HZ, SCHED_NORMAL_SLICE, SCHED_RR_SLICE and SCHED_DEADLINE_SLICE. With SELFTEST disabled the test modules are left out of the link and the kernel halts in its idle loop after startup. With PRIVACY disabled the privacy module is left out. With both consoles disabled the kernel is silent.
 
 ## Testing
 
-The kernel registers self tests with testPass and testFail, runs them at the end of kernelMain and prints a summary line on serial. tests/runQemu.sh boots build/xkd.img under Legacy BIOS and under UEFI with OVMF, checks for the summary with zero failures, checks for no PANIC or loader error, and uses isa-debug-exit for the exit status. Current tests cover boot info, E820, CPU vendor, features and RDTSC, physical allocator, paging (identity map, 4 KiB map, large page split, unmap), heap (alloc, reuse, coalescing, invalid free, growth), IDT, software interrupt gate, timer ticks, and the scheduler (real time priority order, deadline order, normal fairness, sleep and wake, priority inheritance mutex).
+The kernel registers self tests with testPass and testFail, runs them at the end of kernelMain and prints a summary line on serial. tests/runQemu.sh boots build/xkd.img under Legacy BIOS and under UEFI with OVMF, checks for the summary with zero failures, checks for no PANIC or loader error, and uses isa-debug-exit for the exit status. Current tests cover boot info, E820, CPU vendor, features and RDTSC, physical allocator, paging (identity map, 4 KiB map, large page split, unmap), heap (alloc, reuse, coalescing, invalid free, growth), IDT, software interrupt gate, timer ticks, the scheduler (real time priority order, deadline order, normal fairness, sleep and wake, priority inheritance mutex) and the privacy engine (default deny, rule priority, rule table limit, audit ring).

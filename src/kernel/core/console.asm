@@ -9,13 +9,17 @@ global kprint
 global kprintHex
 global kprintDec
 
+%include "config.inc"
+
 %define COM1 0x3F8
 %define VGA_MEM 0xB8000
 %define VGA_COLS 80
 %define VGA_ROWS 25
 
 section .bss
+%if CONFIG_VGA_TEXT
 vgaCursor: resd 1
+%endif
 
 section .rodata
 hexDigits: db "0123456789ABCDEF"
@@ -23,6 +27,7 @@ hexDigits: db "0123456789ABCDEF"
 section .text
 
 consoleInit:
+%if CONFIG_SERIAL_16550
     ; 115200 8N1, FIFO enabled, no interrupts.
     mov dx, COM1 + 1
     xor al, al
@@ -45,13 +50,18 @@ consoleInit:
     mov dx, COM1 + 4
     mov al, 0x0B
     out dx, al
+%endif
+%if CONFIG_VGA_TEXT
     mov dword [rel vgaCursor], 0
+%endif
     ret
 
 ; consolePutChar(dil = character). Sends to serial and VGA text.
 consolePutChar:
+%if CONFIG_SERIAL_16550 || CONFIG_VGA_TEXT
     push rbx
     mov bl, dil
+%if CONFIG_SERIAL_16550
     cmp bl, 10
     jne .serialSend
     mov al, 13
@@ -59,11 +69,16 @@ consolePutChar:
 .serialSend:
     mov al, bl
     call serialRaw
+%endif
+%if CONFIG_VGA_TEXT
     mov al, bl
     call vgaPut
+%endif
     pop rbx
+%endif
     ret
 
+%if CONFIG_SERIAL_16550
 serialRaw:
     push rax
     push rdx
@@ -77,7 +92,9 @@ serialRaw:
     mov dx, COM1
     out dx, al
     ret
+%endif
 
+%if CONFIG_VGA_TEXT
 ; vgaPut(al = character), handles newline, carriage return and scrolling.
 vgaPut:
     push rbx
@@ -153,6 +170,7 @@ vgaScroll:
     pop rsi
     pop rdi
     ret
+%endif
 
 ; kprint(rdi = zero terminated string)
 kprint:

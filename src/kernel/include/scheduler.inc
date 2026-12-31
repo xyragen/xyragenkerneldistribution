@@ -6,6 +6,8 @@
 %ifndef SCHEDULER_INC
 %define SCHEDULER_INC
 
+%include "config.inc"
+
 %define MAX_THREADS             64
 %define THREAD_STACK_SIZE       16384
 %define NORMAL_PRIORITY_MIN     8
@@ -25,9 +27,9 @@
 %define THREAD_STATE_BLOCKED    3
 %define THREAD_STATE_DEAD       4
 
-%define SLICE_NORMAL            3
-%define SLICE_RR                4
-%define SLICE_DEADLINE          1
+%define SLICE_NORMAL            CONFIG_SCHED_NORMAL_SLICE
+%define SLICE_RR                CONFIG_SCHED_RR_SLICE
+%define SLICE_DEADLINE          CONFIG_SCHED_DEADLINE_SLICE
 %define SLICE_FIFO              0x7FFFFFFF
 
 %define THREAD_RSP              0

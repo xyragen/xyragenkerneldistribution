@@ -6,6 +6,7 @@
 ; Both paths enter longEntry with RBX = bootInfo pointer and RSP = 0x90000.
 
 %include "bootInfo.inc"
+%include "config.inc"
 
 default abs
 
@@ -43,7 +44,19 @@ biosEntry:
     test edx, 1 << 29
     jz .noLongMode
     mov esi, edx
+    xor ebp, ebp
+%if CONFIG_CPU_LA57
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+    test ecx, 1 << 16
+    jz .la57CheckDone
+    mov ebp, 1
+.la57CheckDone:
+%endif
     mov ebx, BOOTINFO_ADDR
+    test ebp, ebp
+    jnz .build5Level
 
     ; Zero the early page tables at 0x2000 (PML4, PDPT, four PDs).
     mov edi, 0x2000
@@ -78,7 +91,43 @@ biosEntry:
     add eax, 0x200000
     dec ecx
     jnz .pdLoop
+    jmp .tablesDone
 
+.build5Level:
+    ; PML5 at 0x2000, PML4 at 0x3000, PDPT at 0x4000, PDs at 0x5000..0x8000.
+    mov edi, 0x2000
+    xor eax, eax
+    mov ecx, (7 * 4096) / 4
+    rep stosd
+    mov dword [0x2000], 0x3003
+    mov dword [0x2004], 0
+    mov dword [0x3000], 0x4003
+    mov dword [0x3004], 0
+    mov edi, 0x4000
+    mov eax, 0x5003
+    mov ecx, 4
+.ptLoop5:
+    mov [edi], eax
+    mov dword [edi + 4], 0
+    add edi, 8
+    add eax, 0x1000
+    dec ecx
+    jnz .ptLoop5
+    mov edi, 0x5000
+    mov eax, 0x83
+    mov ecx, 2048
+.pdLoop5:
+    mov [edi], eax
+    mov dword [edi + 4], 0
+    add edi, 8
+    add eax, 0x200000
+    dec ecx
+    jnz .pdLoop5
+    mov eax, cr4
+    or eax, 1 << 12
+    mov cr4, eax
+
+.tablesDone:
     ; Enable PAE and paging.
     mov eax, cr4
     or eax, 1 << 5
@@ -171,6 +220,10 @@ longEntry:
 
 ; Builds the same early identity map as biosEntry from 64-bit mode.
 setupEarlyPaging64:
+    mov rax, cr4
+    test rax, 1 << 12
+    jnz .fiveLevel
+
     mov edi, 0x2000
     xor eax, eax
     mov ecx, (6 * 4096) / 4
@@ -202,6 +255,41 @@ setupEarlyPaging64:
     mov rax, cr4
     or rax, 1 << 5
     mov cr4, rax
+    mov eax, 0x2000
+    mov cr3, rax
+    ret
+
+.fiveLevel:
+    mov edi, 0x2000
+    xor eax, eax
+    mov ecx, (7 * 4096) / 4
+    rep stosd
+
+    mov dword [0x2000], 0x3003
+    mov dword [0x2004], 0
+    mov dword [0x3000], 0x4003
+    mov dword [0x3004], 0
+
+    mov edi, 0x4000
+    mov eax, 0x5003
+    mov ecx, 4
+.ptLoop5:
+    mov [rdi], rax
+    add rdi, 8
+    add eax, 0x1000
+    dec ecx
+    jnz .ptLoop5
+
+    mov edi, 0x5000
+    mov eax, 0x83
+    mov ecx, 2048
+.pdLoop5:
+    mov [rdi], rax
+    add rdi, 8
+    add rax, 0x200000
+    dec ecx
+    jnz .pdLoop5
+
     mov eax, 0x2000
     mov cr3, rax
     ret

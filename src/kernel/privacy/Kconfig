@@ -1,0 +1,10 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config PRIVACY
+    bool "Hardware privacy policy engine"
+    default y
+    depends on ARCH_X86_64
+    help
+      Build the identifier access policy engine with per class capabilities,
+      per subject allow and deny rules and a fixed size audit ring.

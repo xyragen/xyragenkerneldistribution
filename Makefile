@@ -11,7 +11,17 @@ LLD_LINK ?= lld-link
 BUILD := build
 INCLUDES := -I$(BUILD) -I src/kernel/include
 
+-include $(BUILD)/config.mk
+
 KERNEL_SRC := $(shell find src/kernel -name '*.asm')
+ifeq ($(CONFIG_SELFTEST),y)
+else
+KERNEL_SRC := $(filter-out %Tests.asm,$(KERNEL_SRC))
+endif
+ifeq ($(CONFIG_PRIVACY),y)
+else
+KERNEL_SRC := $(filter-out src/kernel/privacy/%,$(KERNEL_SRC))
+endif
 KERNEL_OBJ := $(patsubst src/kernel/%.asm,$(BUILD)/kernel/%.o,$(KERNEL_SRC))
 KERNEL_BIN := $(BUILD)/kernel.bin
 EFI_BIN := $(BUILD)/bootx64.efi
@@ -23,7 +33,21 @@ all: $(XKD_IMG)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/kernel/%.o: src/kernel/%.asm
+KCONFIG_FILES := Kconfig $(shell find src -name Kconfig) configs/x86_64_defconfig
+
+$(BUILD)/config.inc $(BUILD)/config.mk &: $(KCONFIG_FILES) tools/kconfig.py | $(BUILD)
+	$(PYTHON) tools/kconfig.py defconfig configs/x86_64_defconfig
+
+defconfig:
+	$(PYTHON) tools/kconfig.py defconfig configs/x86_64_defconfig
+
+olddefconfig:
+	$(PYTHON) tools/kconfig.py olddefconfig
+
+menuconfig:
+	$(PYTHON) tools/kconfig.py menuconfig
+
+$(BUILD)/kernel/%.o: src/kernel/%.asm $(BUILD)/config.inc
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 $(INCLUDES) -o $@ $<
 
@@ -68,4 +92,4 @@ test: $(XKD_IMG)
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all run run-uefi test clean
+.PHONY: all run run-uefi test clean defconfig olddefconfig menuconfig

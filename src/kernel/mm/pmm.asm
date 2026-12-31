@@ -6,9 +6,10 @@
 ; covered by the early identity map).
 
 %include "bootInfo.inc"
+%include "config.inc"
 
 %ifndef PMM_MAX_MB
-%define PMM_MAX_MB 4096
+%define PMM_MAX_MB CONFIG_MM_PMM_MAX_MB
 %endif
 
 global pmmInit

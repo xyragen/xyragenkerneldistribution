@@ -1,0 +1,11 @@
+# Copyright (C) 2026 Xyragen
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config MM_PMM_MAX_MB
+    int "Maximum managed physical memory (MiB)"
+    range 16 4096
+    default 4096
+    depends on ARCH_X86_64
+    help
+      Upper limit for physical memory managed by the page allocator and mapped
+      by the early identity map. Each MiB costs 32 bytes of bitmap.

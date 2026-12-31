@@ -1,0 +1,11 @@
+XKD kernel booting
+boot loader: bios
+e820 entries: 9
+cpu: AuthenticAMD QEMU Virtual CPU version 2.5+
+memory: usable 255 MiB, highest 0x0000010000000000
+pmm: 65503 pages, 311 used
+paging: 4 level, cr3 0x0000000000137000
+interrupts: on, timer: 1000 Hz
+scheduler: ready
+kernel ready
+qemu-system-x86_64: terminating on signal 15 from pid 1844148 (timeout)
