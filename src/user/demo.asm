@@ -27,6 +27,43 @@ start:
     cmp rax, -ENOSYS
     jne .failErrno
 
+    ; Standard descriptors: descriptor 1 writes to the console, descriptor
+    ; 0 reads end of file, wrong directions fail and lseek is rejected.
+    mov edi, 1
+    lea rsi, [rel msgStdout]
+    mov edx, msgStdoutEnd - msgStdout
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, msgStdoutEnd - msgStdout
+    jne .failStdFd
+    xor edi, edi
+    lea rsi, [rel stdBuf]
+    mov edx, 4
+    mov eax, SYS_READ
+    int 0x80
+    test rax, rax
+    jnz .failStdFd
+    xor edi, edi
+    lea rsi, [rel msgStdout]
+    mov edx, 1
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, -EBADF
+    jne .failStdFd
+    mov edi, 1
+    lea rsi, [rel stdBuf]
+    mov edx, 4
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, -EBADF
+    jne .failStdFd
+    mov edi, 1
+    xor esi, esi
+    mov eax, SYS_SEEK
+    int 0x80
+    cmp rax, -ESPIPE
+    jne .failStdFd
+
     mov eax, SYS_GETPID
     int 0x80
     test rax, rax
@@ -89,7 +126,7 @@ start:
 
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 30
+    cmp rax, 30 << 8
     jne .failCaps
 
     mov eax, SYS_PIPE
@@ -190,7 +227,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 32
+    cmp rax, 32 << 8
     jne .failPipeOwner
     ; The parent can still use its own pipe.
     mov rdi, r15
@@ -212,6 +249,149 @@ start:
     int 0x80
     test rax, rax
     jnz .failPipeOwner
+
+    ; POSIX pipe descriptors: pipe2 installs read and write ends and the
+    ; descriptor calls move data, report EOF, reject lseek and write EPIPE.
+    lea rdi, [rel pipePair]
+    mov eax, SYS_PIPE2
+    int 0x80
+    test rax, rax
+    jnz .failPipe2
+    mov r12d, [rel pipePair]
+    mov r13d, [rel pipePair + 4]
+    mov edi, r13d
+    lea rsi, [rel msgPipe]
+    mov edx, msgPipeEnd - msgPipe
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, msgPipeEnd - msgPipe
+    jne .failPipe2
+    mov edi, r12d
+    lea rsi, [rel pipeBuf]
+    mov edx, 32
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, msgPipeEnd - msgPipe
+    jne .failPipe2
+    lea rsi, [rel msgPipe]
+    lea rdi, [rel pipeBuf]
+    mov ecx, msgPipeEnd - msgPipe
+.pipe2Cmp:
+    mov al, [rsi]
+    cmp al, [rdi]
+    jne .failPipe2
+    inc rsi
+    inc rdi
+    dec ecx
+    jnz .pipe2Cmp
+    ; Closing the write end turns an empty read into end of file.
+    mov edi, r13d
+    mov eax, SYS_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failPipe2
+    mov edi, r12d
+    lea rsi, [rel pipeBuf]
+    mov edx, 32
+    mov eax, SYS_READ
+    int 0x80
+    test rax, rax
+    jnz .failPipe2
+    mov edi, r12d
+    xor esi, esi
+    mov eax, SYS_SEEK
+    int 0x80
+    cmp rax, -ESPIPE
+    jne .failPipe2
+    mov edi, r12d
+    mov eax, SYS_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failPipe2
+    ; A write with no reader left fails with EPIPE.
+    lea rdi, [rel pipePair]
+    mov eax, SYS_PIPE2
+    int 0x80
+    test rax, rax
+    jnz .failPipe2
+    mov r12d, [rel pipePair]
+    mov r13d, [rel pipePair + 4]
+    mov edi, r12d
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, r13d
+    lea rsi, [rel msgPipe]
+    mov edx, msgPipeEnd - msgPipe
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, -EPIPE
+    jne .failPipe2
+    mov edi, r13d
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; A forked child inherits both ends and sees EOF after the parent closes
+    ; its write end.
+    lea rdi, [rel pipePair]
+    mov eax, SYS_PIPE2
+    int 0x80
+    test rax, rax
+    jnz .failPipe2
+    mov r12d, [rel pipePair]
+    mov r13d, [rel pipePair + 4]
+    mov edi, r13d
+    lea rsi, [rel msgPipe]
+    mov edx, msgPipeEnd - msgPipe
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, msgPipeEnd - msgPipe
+    jne .failPipe2
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failPipe2
+    jnz .pipeForkParent
+    mov edi, r13d
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, r12d
+    lea rsi, [rel pipeBuf]
+    mov edx, 32
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, msgPipeEnd - msgPipe
+    jne .pipeForkChildBad
+    mov edi, r12d
+    lea rsi, [rel pipeBuf]
+    mov edx, 32
+    mov eax, SYS_READ
+    int 0x80
+    test rax, rax
+    jnz .pipeForkChildBad
+    mov edi, r12d
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, 45
+    mov eax, SYS_EXIT
+    int 0x80
+.pipeForkChildBad:
+    mov edi, 46
+    mov eax, SYS_EXIT
+    int 0x80
+.pipeForkParent:
+    mov r14, rax
+    mov edi, r13d
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov rdi, r14
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 45 << 8
+    jne .failPipe2
+    mov edi, r12d
+    mov eax, SYS_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failPipe2
 
     ; A buffer inside the region but on an unmapped page must fail cleanly.
     mov rdi, USER_BASE + 0x1F000
@@ -288,7 +468,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 30
+    cmp rax, 30 << 8
     jne .failDemand
     mov rax, [rbx + 0x2000]
     test rax, rax
@@ -306,7 +486,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 142
+    cmp rax, 11
     jne .failDemand
 
     ; Stack growth: pages below the initial stack page fault in on demand
@@ -334,7 +514,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 142
+    cmp rax, 11
     jne .failStack
 
     ; Ramfs: create and truncate a file, write it, close, reopen and read.
@@ -694,7 +874,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 42
+    cmp rax, 42 << 8
     jne .failInherit
     mov rdi, r15
     lea rsi, [rel inheritBuf]
@@ -781,7 +961,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 33
+    cmp rax, 33 << 8
     jne .failExec
 
     mov eax, SYS_YIELD
@@ -820,7 +1000,7 @@ start:
     mov rdi, r14
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 7
+    cmp rax, 7 << 8
     jne .failWait
 
     ; A child that touches an unmapped page must die with status 128 + 14.
@@ -837,7 +1017,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 142
+    cmp rax, 11
     jne .failFault
 
     ; A child that runs a privileged instruction must die with 128 + 13.
@@ -853,7 +1033,7 @@ start:
     mov rdi, rax
     mov eax, SYS_WAIT
     int 0x80
-    cmp rax, 141
+    cmp rax, 11
     jne .failFault
 
     lea rdi, [rel msgOk]
@@ -932,6 +1112,12 @@ start:
     jmp .exit
 .failErrno:
     mov edi, 24
+    jmp .exit
+.failStdFd:
+    mov edi, 25
+    jmp .exit
+.failPipe2:
+    mov edi, 26
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -940,6 +1126,8 @@ start:
 section .rodata
 msgHello: db "user: hello from ring 3", 10
 msgHelloEnd:
+msgStdout: db "user: stdout fd", 10
+msgStdoutEnd:
 msgPipe: db "pid through pipe"
 msgPipeEnd:
 msgOk: db "user: ring 3 checks ok", 10
@@ -981,6 +1169,8 @@ listACEnd:
 section .bss
 alignb 8
 pipeBuf: resb 32
+pipePair: resb 8
+stdBuf: resb 16
 fileBuf: resb 32
 listBuf: resb 8
 inheritBuf: resb 8
