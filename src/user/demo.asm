@@ -7,6 +7,7 @@
 ; sleep, a long ring 3 loop and exit.
 
 %include "userspace.inc"
+%include "errno.inc"
 
 bits 64
 default rel
@@ -19,6 +20,12 @@ start:
     mov esi, msgHelloEnd - msgHello
     mov eax, SYS_WRITE
     int 0x80
+
+    ; Unknown system calls report ENOSYS as a negative error number.
+    mov eax, 0x7FFF
+    int 0x80
+    cmp rax, -ENOSYS
+    jne .failErrno
 
     mov eax, SYS_GETPID
     int 0x80
@@ -42,7 +49,7 @@ start:
 
     mov eax, SYS_HWID
     int 0x80
-    cmp rax, -1
+    cmp rax, -EPERM
     jne .failHwid
 
     ; Capabilities start empty, cannot be raised and are inherited by fork.
@@ -58,7 +65,7 @@ start:
     jnz .failCaps
     mov eax, SYS_HWID
     int 0x80
-    cmp rax, -1
+    cmp rax, -EPERM
     jne .failCaps
     mov eax, SYS_FORK
     int 0x80
@@ -136,7 +143,7 @@ start:
     mov edx, msgPipeEnd - msgPipe
     mov eax, SYS_PIPE_WRITE
     int 0x80
-    cmp rax, -1
+    cmp rax, -EBADF
     jne .failClose
 
     mov rdi, r15
@@ -163,14 +170,14 @@ start:
     mov edx, msgPipeEnd - msgPipe
     mov eax, SYS_PIPE_WRITE
     int 0x80
-    cmp rax, -1
+    cmp rax, -EBADF
     jne .pipeOwnerChildBad
     mov rdi, r15
     lea rsi, [rel pipeBuf]
     mov edx, 32
     mov eax, SYS_PIPE_READ
     int 0x80
-    cmp rax, -1
+    cmp rax, -EBADF
     jne .pipeOwnerChildBad
     mov edi, 32
     mov eax, SYS_EXIT
@@ -211,7 +218,7 @@ start:
     mov esi, 8
     mov eax, SYS_WRITE
     int 0x80
-    cmp rax, -1
+    cmp rax, -EFAULT
     jne .failCopy
 
     ; Demand paging: brk sets the heap break and faults inside the range
@@ -231,12 +238,12 @@ start:
     mov rdi, USER_BASE + 0x1000
     mov eax, SYS_BRK
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOMEM
     jne .failDemand
     mov rdi, USER_HEAP_MAX + 16
     mov eax, SYS_BRK
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOMEM
     jne .failDemand
     xor edi, edi
     mov eax, SYS_BRK
@@ -404,7 +411,7 @@ start:
     lea rdx, [rel statBuf]
     mov eax, SYS_STAT
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOENT
     jne .failStat
     lea rdi, [rel fileName]
     mov esi, fileNameEnd - fileName
@@ -442,7 +449,7 @@ start:
     mov esi, 9000
     mov eax, SYS_SEEK
     int 0x80
-    cmp rax, -1
+    cmp rax, -EINVAL
     jne .failStat
     mov rdi, r15
     mov eax, SYS_CLOSE
@@ -459,7 +466,7 @@ start:
     mov esi, dirNameEnd - dirName
     mov eax, SYS_MKDIR
     int 0x80
-    cmp rax, -1
+    cmp rax, -EEXIST
     jne .failDir
     ; Opening a directory is rejected.
     lea rdi, [rel dirName]
@@ -467,7 +474,7 @@ start:
     xor edx, edx
     mov eax, SYS_OPEN
     int 0x80
-    cmp rax, -1
+    cmp rax, -EISDIR
     jne .failDir
     lea rdi, [rel nestedName]
     mov esi, nestedNameEnd - nestedName
@@ -494,7 +501,7 @@ start:
     mov esi, dirNameEnd - dirName
     mov eax, SYS_UNLINK
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOTEMPTY
     jne .failDir
     ; A file inside a missing directory cannot be created.
     lea rdi, [rel missingParentName]
@@ -502,7 +509,7 @@ start:
     mov edx, 1
     mov eax, SYS_OPEN
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOENT
     jne .failDir
     ; Unlink the file first, then the directory.
     lea rdi, [rel nestedName]
@@ -516,7 +523,7 @@ start:
     xor edx, edx
     mov eax, SYS_OPEN
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOENT
     jne .failDir
     lea rdi, [rel dirName]
     mov esi, dirNameEnd - dirName
@@ -590,7 +597,7 @@ start:
     mov ecx, listBEnd - listB
     mov eax, SYS_RENAME
     int 0x80
-    cmp rax, -1
+    cmp rax, -EEXIST
     jne .failList
     ; Rename the directory: the child path follows.
     lea rdi, [rel listDir]
@@ -606,7 +613,7 @@ start:
     xor edx, edx
     mov eax, SYS_OPEN
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOENT
     jne .failList
     lea rdi, [rel listANew]
     mov esi, listANewEnd - listANew
@@ -722,7 +729,7 @@ start:
     mov rsi, 0x7777
     mov eax, SYS_SETPGID
     int 0x80
-    cmp rax, -1
+    cmp rax, -EPERM
     jne .groupsChildBad
     xor edi, edi
     mov eax, SYS_EXIT
@@ -754,7 +761,7 @@ start:
     mov esi, badExecNameEnd - badExecName
     mov eax, SYS_EXEC
     int 0x80
-    cmp rax, -1
+    cmp rax, -ENOENT
     jne .failExec
 
     ; fork, exec exec.elf in the child and collect its exit status 33.
@@ -922,6 +929,9 @@ start:
     jmp .exit
 .failStack:
     mov edi, 23
+    jmp .exit
+.failErrno:
+    mov edi, 24
 .exit:
     mov eax, SYS_EXIT
     int 0x80
