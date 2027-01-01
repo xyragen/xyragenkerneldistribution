@@ -32,7 +32,11 @@ fatLongExpect: db "long file data", 10
 fatPathTmp: db "EFI/XKD/TMP.TXT"
 fatPathNew: db "EFI/XKD/NEWFILE.TXT"
 fatPathBadParent: db "EFI/NOPE/X.TXT"
-fatPathTooLong: db "EFI/XKD/TooLongFile.txt"
+fatPathLongWrite: db "EFI/XKD/Long Write Name.txt"
+fatPathLongWriteLower: db "efi/xkd/long write name.txt"
+fatPathLongWriteAlias: db "EFI/XKD/LONGWR~1.TXT"
+fatPathLongOther: db "EFI/XKD/Long Write Other.txt"
+fatPathLongOtherAlias: db "EFI/XKD/LONGWR~2.TXT"
 
 section .bss
 alignb 8
@@ -238,17 +242,118 @@ runFat16Tests:
     call fat16WriteFile
     cmp rax, -1
     jne .writeFail
-    lea rdi, [rel fatPathTooLong]
-    mov esi, 23
-    lea rdx, [rel fatWriteBuf]
-    mov ecx, 10
-    call fat16WriteFile
-    cmp rax, -1
-    jne .writeFail
-    lea rdi, [rel fatPathLong]
-    mov esi, 26
+    lea rdi, [rel fatPathMissing]
+    mov esi, 12
     call fat16DeleteFile
     cmp eax, -1
+    jne .writeFail
+    ; Long name creation: write, read by exact name, lower case and alias,
+    ; replace, then create a second name with the same alias base.
+    lea rdi, [rel fatPathLongWrite]
+    mov esi, 27
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 900
+    call fat16WriteFile
+    cmp rax, 900
+    jne .writeFail
+    lea rdi, [rel fatPathLongWrite]
+    mov esi, 27
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 900
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 900
+    cld
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathLongWriteLower]
+    mov esi, 27
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 900
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 900
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathLongWriteAlias]
+    mov esi, 20
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 900
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 900
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathLongWrite]
+    mov esi, 27
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 150
+    call fat16WriteFile
+    cmp rax, 150
+    jne .writeFail
+    lea rdi, [rel fatPathLongWrite]
+    mov esi, 27
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 150
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 150
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathLongOther]
+    mov esi, 28
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 200
+    call fat16WriteFile
+    cmp rax, 200
+    jne .writeFail
+    lea rdi, [rel fatPathLongOtherAlias]
+    mov esi, 20
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 200
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 200
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathLongOther]
+    mov esi, 28
+    call fat16DeleteFile
+    test eax, eax
+    jnz .writeFail
+    lea rdi, [rel fatPathLongOther]
+    mov esi, 28
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, -1
+    jne .writeFail
+    lea rdi, [rel fatPathLongWrite]
+    mov esi, 27
+    call fat16DeleteFile
+    test eax, eax
+    jnz .writeFail
+    lea rdi, [rel fatPathLongWriteAlias]
+    mov esi, 20
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, -1
     jne .writeFail
     lea rdi, [rel tFatWrite]
     call testPass
