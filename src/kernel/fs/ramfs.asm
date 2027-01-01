@@ -2,7 +2,7 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
 ; In-memory file system. Sixteen fixed nodes with names up to 24 bytes and
-; files up to 1024 bytes. Reads and writes take a byte offset; writes extend
+; files up to 8192 bytes. Reads and writes take a byte offset; writes extend
 ; the file up to the limit and truncate resets the size.
 
 %include "vfs.inc"
@@ -19,8 +19,8 @@ global vfsSize
 %define NODE_NAMELEN    24
 %define NODE_SIZE       28
 %define NODE_USED       32
-%define NODE_DATA       36
-%define NODE_STRIDE     1060
+%define NODE_DATA       40
+%define NODE_STRIDE     8232
 
 section .bss
 alignb 16

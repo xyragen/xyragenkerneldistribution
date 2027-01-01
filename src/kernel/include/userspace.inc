@@ -23,6 +23,7 @@
 %define SYS_CLOSE               15
 %define SYS_READ                16
 %define SYS_WRITE_FD            17
+%define SYS_EXEC                18
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000
@@ -30,6 +31,8 @@
 %define USER_REGION_SIZE        0x20000
 %define USER_WRITE_MAX          4096
 %define USER_PIPE_MAX           512
+%define SYS_IO_MAX              1024
+%define EXEC_MAX_IMAGE          16384
 
 %define MAX_PROCESSES           32
 %define PROC_PID                0

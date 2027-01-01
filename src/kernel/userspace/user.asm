@@ -11,8 +11,10 @@
 %include "interrupts.inc"
 
 global userSpaceCreate
+global userSpaceAlloc
 global userSpaceClone
 global userSpaceDestroy
+global userStackMap
 global userLoadElf
 global userPrepare
 global userRunDemo
@@ -42,6 +44,9 @@ extern procInit
 extern procCreate
 extern kmalloc
 extern kfree
+extern vfsFind
+extern vfsCreate
+extern vfsWrite
 
 section .bss
 alignb 8
@@ -59,6 +64,12 @@ userDemoElf:
     incbin "userDemo.elf"
 userDemoElfEnd:
 strDemo: db "user-demo", 0
+strExecFile: db "exec.elf"
+strExecFileEnd:
+align 16
+execDemoElf:
+    incbin "userExec.elf"
+execDemoElfEnd:
 
 section .text
 
@@ -331,6 +342,72 @@ userLoadElf:
     pop rbx
     ret
 
+; userStackMap(rdi = root, esi = level) -> rax = stack top or 0.
+; Maps one read and write NX stack page at USER_BASE + USER_STACK_OFFSET.
+userStackMap:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13d, esi
+    call pmmAllocPage
+    test rax, rax
+    jz .fail
+    mov rbx, rax
+    mov rdi, r12
+    mov esi, r13d
+    mov rdx, USER_BASE + USER_STACK_OFFSET
+    mov rcx, rbx
+    mov r8d, 2
+    or r8, [rel pagingNxFlag]
+    call userMapPage
+    test eax, eax
+    jnz .unmap
+    mov rax, USER_BASE + USER_STACK_OFFSET + USER_STACK_SIZE
+    jmp .out
+.unmap:
+    mov rdi, rbx
+    call pmmFreePage
+.fail:
+    xor eax, eax
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; userInstallExec() -> eax = 0 ok, -1 fail. Stores the exec demo ELF in the
+; ramfs as exec.elf so exec can load it by path.
+userInstallExec:
+    push rbx
+    lea rdi, [rel strExecFile]
+    mov esi, strExecFileEnd - strExecFile
+    call vfsFind
+    cmp eax, -1
+    jne .exists
+    lea rdi, [rel strExecFile]
+    mov esi, strExecFileEnd - strExecFile
+    call vfsCreate
+    test eax, eax
+    js .fail
+.exists:
+    mov ebx, eax
+    mov edi, eax
+    xor esi, esi
+    lea rdx, [rel execDemoElf]
+    mov ecx, execDemoElfEnd - execDemoElf
+    call vfsWrite
+    mov ecx, execDemoElfEnd - execDemoElf
+    cmp eax, ecx
+    jne .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop rbx
+    ret
+
 ; userPrepare() -> eax = 0 ok, -1 fail. Builds the demo address space, loads
 ; the ELF program and maps the user stack page.
 userPrepare:
@@ -339,6 +416,9 @@ userPrepare:
     push r13
     call pipeInit
     call procInit
+    call userInstallExec
+    test eax, eax
+    jnz .fail
     call userSpaceCreate
     test rax, rax
     jz .fail
@@ -351,21 +431,11 @@ userPrepare:
     jz .fail
     mov [rel userDemoEntry], rax
 
-    call pmmAllocPage
-    test rax, rax
-    jz .fail
-    mov r13, rax
     mov rdi, r12
     movzx esi, byte [rel pagingLevel]
-    mov rdx, USER_BASE + USER_STACK_OFFSET
-    mov rcx, r13
-    mov r8d, 2
-    or r8, [rel pagingNxFlag]
-    call userMapPage
-    test eax, eax
-    jnz .fail
-
-    mov rax, USER_BASE + USER_STACK_OFFSET + USER_STACK_SIZE
+    call userStackMap
+    test rax, rax
+    jz .fail
     mov [rel userDemoStack], rax
     xor eax, eax
     jmp .out

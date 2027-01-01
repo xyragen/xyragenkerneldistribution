@@ -11,6 +11,6 @@
 
 %define RAMFS_MAX_FILES 16
 %define RAMFS_NAME_MAX  24
-%define RAMFS_FILE_MAX  1024
+%define RAMFS_FILE_MAX  8192
 
 %endif

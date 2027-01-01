@@ -162,6 +162,34 @@ start:
     test rax, rax
     jnz .failFile
 
+    ; exec: a missing file fails and leaves the process alive.
+    lea rdi, [rel badExecName]
+    mov esi, badExecNameEnd - badExecName
+    mov eax, SYS_EXEC
+    int 0x80
+    cmp rax, -1
+    jne .failExec
+
+    ; fork, exec exec.elf in the child and collect its exit status 33.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failExec
+    jnz .execParent
+    lea rdi, [rel execFileName]
+    mov esi, execFileNameEnd - execFileName
+    mov eax, SYS_EXEC
+    int 0x80
+    mov edi, 13
+    mov eax, SYS_EXIT
+    int 0x80
+.execParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 33
+    jne .failExec
+
     mov eax, SYS_YIELD
     int 0x80
     mov edi, 2
@@ -274,6 +302,9 @@ start:
     jmp .exit
 .failFile:
     mov edi, 11
+    jmp .exit
+.failExec:
+    mov edi, 12
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -290,6 +321,10 @@ fileName: db "demo.txt"
 fileNameEnd:
 fileData: db "hello ramfs"
 fileDataEnd:
+execFileName: db "exec.elf"
+execFileNameEnd:
+badExecName: db "missing.elf"
+badExecNameEnd:
 
 section .bss
 alignb 8

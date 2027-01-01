@@ -25,8 +25,11 @@ extern userBase
 extern userTestStatus
 extern userCopyFromUser
 extern userCopyToUser
+extern userSpaceAlloc
 extern userSpaceClone
 extern userSpaceDestroy
+extern userStackMap
+extern userLoadElf
 extern userForkEntry
 extern pipeCreate
 extern pipeWrite
@@ -43,6 +46,7 @@ extern vfsCreate
 extern vfsTruncate
 extern vfsRead
 extern vfsWrite
+extern vfsSize
 extern kmalloc
 extern kfree
 extern pagingLevel
@@ -115,6 +119,8 @@ syscallDispatch:
     je .read
     cmp rax, SYS_WRITE_FD
     je .writeFd
+    cmp rax, SYS_EXEC
+    je .exec
     mov rax, -1
     jmp .ret
 
@@ -470,7 +476,7 @@ syscallDispatch:
     mov r14, [r12 + REGS_RDX]
     mov rdi, r13
     mov rsi, r14
-    mov edx, RAMFS_FILE_MAX
+    mov edx, SYS_IO_MAX
     call userCheckBuffer
     test eax, eax
     jz .readBad
@@ -528,7 +534,7 @@ syscallDispatch:
     mov r14, [r12 + REGS_RDX]
     mov rdi, r13
     mov rsi, r14
-    mov edx, RAMFS_FILE_MAX
+    mov edx, SYS_IO_MAX
     call userCheckBuffer
     test eax, eax
     jz .writeFdBad
@@ -570,6 +576,147 @@ syscallDispatch:
 .writeFdBadPop:
     add rsp, 1024
 .writeFdBad:
+    mov rax, -1
+    jmp .ret
+
+; exec(rdi = path pointer, rsi = path length): loads the ramfs ELF file into
+; a fresh address space and replaces the current process image. The new
+; space is installed before the old one is freed. Returns -1 on failure and
+; leaves the caller address space unchanged.
+.exec:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .execBad
+    test r13, r13
+    jz .execBad
+    sub rsp, 96
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .execBadPop
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsFind
+    test eax, eax
+    js .execBadPop
+    mov [rsp + 88], rax
+    mov edi, eax
+    call vfsSize
+    test eax, eax
+    jle .execBadPop
+    cmp eax, EXEC_MAX_IMAGE
+    ja .execBadPop
+    mov r13d, eax
+    mov edi, eax
+    call kmalloc
+    test rax, rax
+    jz .execBadPop
+    mov [rsp + 32], rax
+    mov edi, [rsp + 88]
+    xor esi, esi
+    mov rdx, rax
+    mov ecx, r13d
+    call vfsRead
+    cmp eax, r13d
+    jne .execBadFree
+    call userSpaceAlloc
+    test rax, rax
+    jz .execBadFree
+    mov [rsp + 48], rax
+    mov rdi, rax
+    movzx esi, byte [rel pagingLevel]
+    mov rdx, [rsp + 32]
+    call userLoadElf
+    test rax, rax
+    jz .execBadDestroy
+    mov [rsp + 40], rax
+    mov rdi, [rsp + 48]
+    movzx esi, byte [rel pagingLevel]
+    call userStackMap
+    test rax, rax
+    jz .execBadDestroy
+    mov [rsp + 56], rax
+    mov rdi, [rsp + 32]
+    call kfree
+    mov qword [rsp + 32], 0
+
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .execBadDestroy
+    call procGet
+    test rax, rax
+    jz .execBadDestroy
+    mov [rsp + 80], rax
+    mov ecx, [rax + PROC_OWNSROOT]
+    mov [rsp + 92], ecx
+    mov rcx, [rax + PROC_ROOT]
+    mov [rsp + 64], rcx
+    mov ecx, [rax + PROC_LEVEL]
+    mov [rsp + 72], ecx
+    mov rcx, [rsp + 48]
+    mov [rax + PROC_ROOT], rcx
+    movzx ecx, byte [rel pagingLevel]
+    mov [rax + PROC_LEVEL], ecx
+    mov dword [rax + PROC_OWNSROOT], 1
+    lea rdi, [rax + PROC_FDS]
+    xor eax, eax
+    mov ecx, PROC_FD_COUNT
+    cld
+    rep stosq
+
+    mov rax, [rel currentThread]
+    mov rcx, [rsp + 48]
+    mov [rax + THREAD_CR3], rcx
+    mov cr3, rcx
+    mov ecx, [rsp + 92]
+    test ecx, ecx
+    jz .execNoDestroy
+    mov rdi, [rsp + 64]
+    mov esi, [rsp + 72]
+    call userSpaceDestroy
+.execNoDestroy:
+    mov qword [r12 + REGS_R15], 0
+    mov qword [r12 + REGS_R14], 0
+    mov qword [r12 + REGS_R13], 0
+    mov qword [r12 + REGS_R12], 0
+    mov qword [r12 + REGS_R11], 0
+    mov qword [r12 + REGS_R10], 0
+    mov qword [r12 + REGS_R9], 0
+    mov qword [r12 + REGS_R8], 0
+    mov qword [r12 + REGS_RBP], 0
+    mov qword [r12 + REGS_RDI], 0
+    mov qword [r12 + REGS_RSI], 0
+    mov qword [r12 + REGS_RDX], 0
+    mov qword [r12 + REGS_RCX], 0
+    mov qword [r12 + REGS_RBX], 0
+    mov rax, [rsp + 40]
+    mov [r12 + REGS_RIP], rax
+    mov rax, [rsp + 56]
+    mov [r12 + REGS_RSP], rax
+    mov qword [r12 + REGS_RFLAGS], 0x202
+    add rsp, 96
+    xor eax, eax
+    jmp .ret
+.execBadDestroy:
+    mov rdi, [rsp + 48]
+    movzx esi, byte [rel pagingLevel]
+    call userSpaceDestroy
+.execBadFree:
+    mov rdi, [rsp + 32]
+    call kfree
+.execBadPop:
+    add rsp, 96
+.execBad:
     mov rax, -1
     jmp .ret
 
