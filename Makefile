@@ -34,7 +34,9 @@ KERNEL_OBJ := $(patsubst src/kernel/%.asm,$(BUILD)/kernel/%.o,$(KERNEL_SRC))
 KERNEL_BIN := $(BUILD)/kernel.bin
 EFI_BIN := $(BUILD)/bootx64.efi
 FAT_IMG := $(BUILD)/fat.img
+NVME_IMG := $(BUILD)/nvme.img
 XKD_IMG := $(BUILD)/xkd.img
+QEMU_NVME := -drive file=$(NVME_IMG),format=raw,if=none,id=xkdnvme -device nvme,drive=xkdnvme,serial=XKDNVME
 
 all: $(XKD_IMG)
 
@@ -97,17 +99,20 @@ $(BUILD)/mbr.bin: src/boot/bios/mbr.asm | $(BUILD)
 $(XKD_IMG): $(FAT_IMG) $(BUILD)/mbr.bin $(BUILD)/stage2.bin tools/buildImage.py
 	$(PYTHON) tools/buildImage.py assemble --fat $(FAT_IMG) --mbr $(BUILD)/mbr.bin --stage2 $(BUILD)/stage2.bin --out $@
 
-run: $(XKD_IMG)
-	$(QEMU) -machine q35 -m 256M -drive format=raw,file=$(XKD_IMG) -serial stdio -display none -no-reboot
+$(NVME_IMG): tools/buildImage.py | $(BUILD)
+	$(PYTHON) tools/buildImage.py nvme --out $@
 
-run-uefi: $(XKD_IMG)
+run: $(XKD_IMG) $(NVME_IMG)
+	$(QEMU) -machine q35 -m 256M -drive format=raw,file=$(XKD_IMG) $(QEMU_NVME) -serial stdio -display none -no-reboot
+
+run-uefi: $(XKD_IMG) $(NVME_IMG)
 	cp /usr/share/edk2/OvmfX64/OVMF_VARS.fd $(BUILD)/OVMF_VARS.fd
 	$(QEMU) -machine q35 -m 256M \
 		-drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/OvmfX64/OVMF_CODE.fd \
 		-drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
-		-drive format=raw,file=$(XKD_IMG) -serial stdio -display none -no-reboot
+		-drive format=raw,file=$(XKD_IMG) $(QEMU_NVME) -serial stdio -display none -no-reboot
 
-test: $(XKD_IMG)
+test: $(XKD_IMG) $(NVME_IMG)
 	bash tests/runQemu.sh bios
 	bash tests/runQemu.sh uefi
 
