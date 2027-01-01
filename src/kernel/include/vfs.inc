@@ -8,7 +8,29 @@
 
 %define O_CREATE        1
 %define O_TRUNC         2
-%define O_FLAG_MASK     (O_CREATE | O_TRUNC)
+%define O_WRONLY        0x100
+%define O_RDWR          0x200
+%define O_ACCMODE       0x300
+%define O_FLAG_MASK     (O_CREATE | O_TRUNC | O_WRONLY | O_RDWR)
+
+; Permission bits and default creation modes.
+%define S_IRUSR         0x100
+%define S_IWUSR         0x80
+%define S_IXUSR         0x40
+%define S_IRGRP         0x20
+%define S_IWGRP         0x10
+%define S_IXGRP         0x08
+%define S_IROTH         0x04
+%define S_IWOTH         0x02
+%define S_IXOTH         0x01
+%define MODE_FILE       0x1A4
+%define MODE_DIR        0x1ED
+%define MODE_FILE_MASK  0x1B6
+%define MODE_DIR_MASK   0x1FF
+%define MODE_PERM_MASK  0x1FF
+
+; Stat record: type, size, mode, uid, gid, reserved.
+%define STAT_SIZE       24
 
 %define RAMFS_MAX_FILES 16
 %define RAMFS_NAME_MAX  48
@@ -49,5 +71,7 @@
 %define OPS_STAT     88
 %define OPS_PACKID   96
 %define OPS_CHECKFD  104
+%define OPS_CHMOD    112
+%define OPS_CHOWN    120
 
 %endif
