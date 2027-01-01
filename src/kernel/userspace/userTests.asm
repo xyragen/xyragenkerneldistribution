@@ -252,7 +252,7 @@ runUserTests:
     mov edi, r12d
     mov esi, 99
     call procWait
-    cmp eax, 42
+    cmp eax, 42 << 8
     jne .procFail
     mov edi, 0x12345
     mov esi, 99
@@ -321,7 +321,7 @@ runUserTests:
     mov edi, r12d
     mov esi, 99
     call procWait
-    cmp eax, 7
+    cmp eax, 7 << 8
     jne .capsFail
     lea rdi, [rel tCaps]
     call testPass
@@ -582,7 +582,7 @@ runUserTests:
     mov edi, r13d
     mov esi, 99
     call procWait
-    cmp eax, 5
+    cmp eax, 5 << 8
     jne .pipeFail
     mov edi, r12d
     call pipeCloseOwner
@@ -599,7 +599,7 @@ runUserTests:
     mov edi, r12d
     mov esi, 99
     call procWait
-    cmp eax, 6
+    cmp eax, 6 << 8
     jne .pipeFail
     lea rdi, [rel tPipe]
     call testPass
