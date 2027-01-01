@@ -10,8 +10,9 @@
 %define O_TRUNC         2
 %define O_WRONLY        0x100
 %define O_RDWR          0x200
+%define O_APPEND        0x004
 %define O_ACCMODE       0x300
-%define O_FLAG_MASK     (O_CREATE | O_TRUNC | O_WRONLY | O_RDWR)
+%define O_FLAG_MASK     (O_CREATE | O_TRUNC | O_WRONLY | O_RDWR | O_APPEND)
 
 ; Permission bits and default creation modes.
 %define S_IRUSR         0x100
