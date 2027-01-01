@@ -130,6 +130,9 @@ procCreate:
     mov qword [rbx + PROC_CWD + 24], 0
     mov qword [rbx + PROC_CWD + 32], 0
     mov qword [rbx + PROC_CWD + 40], 0
+    mov dword [rbx + PROC_UID], 0
+    mov dword [rbx + PROC_GID], 0
+    mov dword [rbx + PROC_UMASK], 0x12
     jmp .out
 .fail:
     mov eax, -1
@@ -453,6 +456,12 @@ procCopySession:
     mov ecx, PROC_CWD_SIZE / 8
     cld
     rep movsq
+    mov ecx, [rbx + PROC_UID]
+    mov [r14 + PROC_UID], ecx
+    mov ecx, [rbx + PROC_GID]
+    mov [r14 + PROC_GID], ecx
+    mov ecx, [rbx + PROC_UMASK]
+    mov [r14 + PROC_UMASK], ecx
     xor eax, eax
     jmp .out
 .bad:
