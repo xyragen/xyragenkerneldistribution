@@ -8,6 +8,7 @@
 %include "privacy.inc"
 
 global pciConfigRead32
+global pciConfigWrite32
 global pciReadIds
 global pciScanBus
 
@@ -46,6 +47,41 @@ pciConfigRead32:
     ret
 .bad:
     mov eax, 0xFFFFFFFF
+    ret
+
+; pciConfigWrite32(edi = bus, esi = slot, edx = function, ecx = offset,
+; r8d = value) -> eax = 0 ok, -1 for invalid arguments.
+pciConfigWrite32:
+    cmp edi, 256
+    jae .bad
+    cmp esi, 32
+    jae .bad
+    cmp edx, 8
+    jae .bad
+    test ecx, 3
+    jnz .bad
+    cmp ecx, 0x100
+    jae .bad
+    mov eax, edi
+    shl eax, 16
+    mov r9d, esi
+    shl r9d, 11
+    or eax, r9d
+    mov r9d, edx
+    shl r9d, 8
+    or eax, r9d
+    mov r9d, ecx
+    or eax, r9d
+    or eax, 0x80000000
+    mov dx, 0xCF8
+    out dx, eax
+    mov eax, r8d
+    mov dx, 0xCFC
+    out dx, eax
+    xor eax, eax
+    ret
+.bad:
+    mov eax, -1
     ret
 
 ; pciReadIds(edi = bus, esi = slot, edx = function, ecx = subject, r8d = caps)

@@ -59,7 +59,9 @@ extern runHeapTests
 extern runInterruptTests
 extern runSpinlockTests
 extern pciScanBus
+extern ahciInit
 extern runPciTests
+extern runAhciTests
 extern runSchedulerTests
 
 section .bss
@@ -257,6 +259,7 @@ kernelMain:
     call kprintDec
     mov edi, 10
     call consolePutChar
+    call ahciInit
 %endif
 
 %if CONFIG_SELFTEST
@@ -275,6 +278,7 @@ kernelMain:
     call runSchedulerTests
 %if CONFIG_PCI
     call runPciTests
+    call runAhciTests
 %endif
 %if CONFIG_PRIVACY
     call runPrivacyTests
