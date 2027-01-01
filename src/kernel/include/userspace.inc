@@ -36,6 +36,12 @@
 %define SYS_STAT                28
 %define SYS_SEEK                29
 %define SYS_PIPE2               30
+%define SYS_UNAME               31
+%define SYS_GETPPID             32
+%define SYS_SETSID              33
+%define SYS_GETSID              34
+%define SYS_CHDIR               35
+%define SYS_GETCWD              36
 
 ; File descriptor entry: low dword is a packed vfs id, or a special
 ; descriptor marked by FD_SPECIAL. Special descriptors hold a console kind
@@ -82,7 +88,14 @@
 %define PROC_CAPS               96
 %define PROC_BREAK              104
 %define PROC_PGID               112
-%define PROC_SIZE               120
+%define PROC_SID                116
+%define PROC_CWD                120
+%define PROC_CWD_SIZE           48
+%define PROC_CWDLEN             168
+%define PROC_SIZE               176
+
+%define UTS_FIELD_SIZE          65
+%define UTS_SIZE                (6 * UTS_FIELD_SIZE)
 
 %define PROC_STATE_FREE         0
 %define PROC_STATE_ALIVE        1
