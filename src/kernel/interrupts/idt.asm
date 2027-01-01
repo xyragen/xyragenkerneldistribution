@@ -134,6 +134,9 @@ interruptDispatch:
     jz .kernelException
     mov rdi, rbx
     call userFault
+    xor eax, eax
+    pop rbx
+    ret
 %endif
 .kernelException:
     mov rdi, rbx

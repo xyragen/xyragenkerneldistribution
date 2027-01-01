@@ -131,6 +131,8 @@ syscallDispatch:
     je .unlink
     cmp rax, SYS_CAPS
     je .caps
+    cmp rax, SYS_BRK
+    je .brk
     mov rax, -1
     jmp .ret
 
@@ -367,18 +369,21 @@ syscallDispatch:
     mov r15d, eax
     mov [r14 + 176], rax
     mov [r14 + 184], r13
-    ; The child inherits the capabilities of the parent.
+    ; The child inherits the capabilities and the heap break of the parent.
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     call procGet
     test rax, rax
     jz .forkNoCaps
-    mov rbx, [rax + PROC_CAPS]
+    mov rbx, rax
     mov edi, r15d
     call procGet
     test rax, rax
     jz .forkNoCaps
-    mov [rax + PROC_CAPS], rbx
+    mov rcx, [rbx + PROC_CAPS]
+    mov [rax + PROC_CAPS], rcx
+    mov rcx, [rbx + PROC_BREAK]
+    mov [rax + PROC_BREAK], rcx
 .forkNoCaps:
     lea rdi, [rel strForkChild]
     lea rsi, [rel userForkEntry]
@@ -716,6 +721,8 @@ syscallDispatch:
     movzx ecx, byte [rel pagingLevel]
     mov [rax + PROC_LEVEL], ecx
     mov dword [rax + PROC_OWNSROOT], 1
+    mov rcx, USER_HEAP_BASE
+    mov [rax + PROC_BREAK], rcx
     lea rdi, [rax + PROC_FDS]
     xor eax, eax
     mov ecx, PROC_FD_COUNT
@@ -834,6 +841,36 @@ syscallDispatch:
 .unlinkBadPop:
     add rsp, 64
 .unlinkBad:
+    mov rax, -1
+    jmp .ret
+
+; brk(rdi = requested break, or 0 to query): sets the process heap break.
+; Returns the new break or the current one, and -1 for a value outside the
+; heap range. Pages are mapped on demand by the page fault handler.
+.brk:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .brkBad
+    call procGet
+    test rax, rax
+    jz .brkBad
+    mov rcx, [rax + PROC_BREAK]
+    mov rdx, [r12 + REGS_RDI]
+    test rdx, rdx
+    jz .brkReport
+    mov r8, USER_HEAP_BASE
+    cmp rdx, r8
+    jb .brkBad
+    mov r8, USER_HEAP_MAX
+    cmp rdx, r8
+    ja .brkBad
+    mov [rax + PROC_BREAK], rdx
+    mov rcx, rdx
+.brkReport:
+    mov rax, rcx
+    jmp .ret
+.brkBad:
     mov rax, -1
     jmp .ret
 

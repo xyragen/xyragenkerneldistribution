@@ -69,6 +69,7 @@ start:
     int 0x80
 .capsParent:
     mov rdi, rax
+
     mov eax, SYS_WAIT
     int 0x80
     cmp rax, 30
@@ -202,6 +203,94 @@ start:
     int 0x80
     cmp rax, -1
     jne .failCopy
+
+    ; Demand paging: brk sets the heap break and faults inside the range
+    ; map zeroed pages. A fault above the break kills the process.
+    xor edi, edi
+    mov eax, SYS_BRK
+    int 0x80
+    mov rcx, USER_HEAP_BASE
+    cmp rax, rcx
+    jne .failDemand
+    mov rdi, USER_HEAP_BASE + 0x3123
+    mov eax, SYS_BRK
+    int 0x80
+    mov rcx, USER_HEAP_BASE + 0x3123
+    cmp rax, rcx
+    jne .failDemand
+    mov rdi, USER_BASE + 0x1000
+    mov eax, SYS_BRK
+    int 0x80
+    cmp rax, -1
+    jne .failDemand
+    mov rdi, USER_HEAP_MAX + 16
+    mov eax, SYS_BRK
+    int 0x80
+    cmp rax, -1
+    jne .failDemand
+    xor edi, edi
+    mov eax, SYS_BRK
+    int 0x80
+    mov rcx, USER_HEAP_BASE + 0x3123
+    cmp rax, rcx
+    jne .failDemand
+    mov rbx, USER_HEAP_BASE
+    mov rax, [rbx + 0xFF8]
+    test rax, rax
+    jnz .failDemand
+    mov rax, 0x1122334455667788
+    mov [rbx], rax
+    cmp [rbx], rax
+    jne .failDemand
+    mov rax, 0xA1B2C3D4E5F60718
+    mov [rbx + 0xFF8], rax
+    cmp [rbx + 0xFF8], rax
+    jne .failDemand
+    mov rax, 0x0102030405060708
+    mov [rbx + 0x311B], rax
+    cmp [rbx + 0x311B], rax
+    jne .failDemand
+    ; A forked child gets a private copy and faults a fresh zero page.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failDemand
+    jnz .demandParent
+    mov rax, 0x5A
+    mov [rbx + 0x2000], rax
+    cmp [rbx + 0x2000], rax
+    jne .demandChildBad
+    mov edi, 30
+    mov eax, SYS_EXIT
+    int 0x80
+.demandChildBad:
+    mov edi, 31
+    mov eax, SYS_EXIT
+    int 0x80
+.demandParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 30
+    jne .failDemand
+    mov rax, [rbx + 0x2000]
+    test rax, rax
+    jnz .failDemand
+    ; A child fault above the break dies with status 128 + 14.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failDemand
+    jnz .demandAboveParent
+    mov rax, [rbx + 0x4000]
+    mov edi, 32
+    jmp .exit
+.demandAboveParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 142
+    jne .failDemand
 
     ; Ramfs: create and truncate a file, write it, close, reopen and read.
     lea rdi, [rel fileName]
@@ -489,6 +578,9 @@ start:
     jmp .exit
 .failPipeOwner:
     mov edi, 16
+    jmp .exit
+.failDemand:
+    mov edi, 17
 .exit:
     mov eax, SYS_EXIT
     int 0x80

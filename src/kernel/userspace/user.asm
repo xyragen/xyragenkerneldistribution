@@ -12,6 +12,7 @@
 
 global userSpaceCreate
 global userSpaceAlloc
+global userMapPage
 global userSpaceClone
 global userSpaceDestroy
 global userStackMap
@@ -57,6 +58,10 @@ userDemoStack: resq 1
 userTestStatus: resd 1
 userTestPid: resd 1
 userDemoProcPid: resd 1
+alignb 8
+userRunRoot: resq 1
+userRunStack: resq 1
+userRunEntry: resq 1
 
 section .rodata
 align 16
@@ -872,17 +877,37 @@ userTranslate:
     ret
 
 ; userRunDemo() -> eax = exit status of the demo, or -1 if the thread
-; could not be created. Blocks the calling thread until the demo exits.
+; could not be created. Each run gets a fresh address space with its own
+; ELF image, heap and stack, and that space is freed after the demo exits.
 userRunDemo:
     push rbx
+    push r12
     mov dword [rel userTestStatus], -1
-    mov rdi, [rel userRoot]
+    call userSpaceAlloc
+    test rax, rax
+    jz .fail
+    mov rbx, rax
+    mov rdi, rbx
+    movzx esi, byte [rel pagingLevel]
+    lea rdx, [rel userDemoElf]
+    call userLoadElf
+    test rax, rax
+    jz .failRoot
+    mov [rel userRunEntry], rax
+    mov rdi, rbx
+    movzx esi, byte [rel pagingLevel]
+    call userStackMap
+    test rax, rax
+    jz .failRoot
+    mov [rel userRunStack], rax
+    mov [rel userRunRoot], rbx
+    mov rdi, rbx
     movzx esi, byte [rel pagingLevel]
     xor edx, edx
-    xor ecx, ecx
+    mov ecx, 1
     call procCreate
     test eax, eax
-    js .fail
+    js .failRoot
     mov [rel userDemoProcPid], eax
     lea rdi, [rel strDemo]
     lea rsi, [rel userThreadEntry]
@@ -892,7 +917,7 @@ userRunDemo:
     xor r9d, r9d
     call threadCreate
     test eax, eax
-    js .fail
+    js .failRoot
 .wait:
     cmp dword [rel userTestStatus], -1
     jne .done
@@ -900,11 +925,21 @@ userRunDemo:
     call threadSleep
     jmp .wait
 .done:
-    mov eax, [rel userTestStatus]
+    mov r12d, [rel userTestStatus]
+    mov rdi, [rel userRunRoot]
+    movzx esi, byte [rel pagingLevel]
+    call userSpaceDestroy
+    mov eax, r12d
+    pop r12
     pop rbx
     ret
+.failRoot:
+    mov rdi, rbx
+    movzx esi, byte [rel pagingLevel]
+    call userSpaceDestroy
 .fail:
     mov eax, -1
+    pop r12
     pop rbx
     ret
 
@@ -914,7 +949,7 @@ userRunDemo:
 userThreadEntry:
     cli
     mov rax, [rel currentThread]
-    mov rcx, [rel userRoot]
+    mov rcx, [rel userRunRoot]
     mov [rax + THREAD_CR3], rcx
     mov cr3, rcx
     mov ecx, [rel userDemoProcPid]
@@ -922,10 +957,10 @@ userThreadEntry:
     mov eax, [rax + THREAD_TID]
     mov [rel userTestPid], eax
     push qword 0x23
-    push qword [rel userDemoStack]
+    push qword [rel userRunStack]
     push qword 0x202
     push qword 0x1B
-    push qword [rel userDemoEntry]
+    push qword [rel userRunEntry]
     iretq
 
 ; First code of a forked child thread. RDI points to a 192 byte frame: the

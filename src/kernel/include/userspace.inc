@@ -27,11 +27,14 @@
 %define SYS_MKDIR               19
 %define SYS_UNLINK              20
 %define SYS_CAPS                21
+%define SYS_BRK                 22
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000
 %define USER_STACK_SIZE         0x1000
 %define USER_REGION_SIZE        0x20000
+%define USER_HEAP_BASE          (USER_BASE + 0x2000)
+%define USER_HEAP_MAX           (USER_BASE + 0xF000)
 %define USER_WRITE_MAX          4096
 %define USER_PIPE_MAX           512
 %define SYS_IO_MAX              1024
@@ -49,7 +52,8 @@
 %define PROC_FD_COUNT           8
 %define PROC_FD_SIZE            8
 %define PROC_CAPS               96
-%define PROC_SIZE               104
+%define PROC_BREAK              104
+%define PROC_SIZE               112
 
 %define PROC_STATE_FREE         0
 %define PROC_STATE_ALIVE        1

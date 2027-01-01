@@ -31,6 +31,7 @@ global cpuHasUmip
 global msrRead
 global msrWrite
 global rdtscRead
+global readCr2
 global readCr3
 global writeCr3
 global readCr4
@@ -204,6 +205,10 @@ rdtscRead:
     rdtsc
     shl rdx, 32
     or rax, rdx
+    ret
+
+readCr2:
+    mov rax, cr2
     ret
 
 readCr3:

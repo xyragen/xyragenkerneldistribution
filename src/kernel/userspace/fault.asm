@@ -1,12 +1,15 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; Ring 3 exception handling. An exception raised by a user thread does not
-; panic the kernel: the current process is marked dead with status
-; 128 + vector and the thread exits through the scheduler.
+; Ring 3 exception handling. A not present page fault from a user access
+; inside the process heap break range allocates a zeroed page, maps it
+; read and write with NX and returns so the faulting instruction retries.
+; All other exceptions mark the process dead with status 128 + vector and
+; end the thread through the scheduler; the kernel keeps running.
 
 %include "interrupts.inc"
 %include "scheduler.inc"
+%include "userspace.inc"
 
 global userFault
 
@@ -14,12 +17,75 @@ extern currentThread
 extern procExit
 extern threadExit
 extern userTestStatus
+extern procGet
+extern pmmAllocPage
+extern pmmFreePage
+extern userMapPage
+extern pagingLevel
+extern pagingNxFlag
+extern readCr2
 
 section .text
 
-; userFault(rdi = saved register frame) -> does not return.
+; userFault(rdi = saved register frame) -> returns after a handled fault.
 userFault:
-    mov eax, [rdi + REGS_VECTOR]
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov eax, [r12 + REGS_VECTOR]
+    cmp eax, 14
+    jne .kill
+    mov ecx, [r12 + REGS_ERROR]
+    test ecx, 1
+    jnz .kill
+    test ecx, 4
+    jz .kill
+    call readCr2
+    mov r13, rax
+    mov rax, [rel currentThread]
+    test rax, rax
+    jz .kill
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .kill
+    call procGet
+    test rax, rax
+    jz .kill
+    mov r14, rax
+    mov rcx, USER_HEAP_BASE
+    cmp r13, rcx
+    jb .kill
+    cmp r13, [r14 + PROC_BREAK]
+    jae .kill
+    mov r15, r13
+    and r15, -0x1000
+    call pmmAllocPage
+    test rax, rax
+    jz .kill
+    mov rbx, rax
+    mov rdi, [r14 + PROC_ROOT]
+    movzx esi, byte [rel pagingLevel]
+    mov rdx, r15
+    mov rcx, rbx
+    mov r8d, 2
+    or r8, [rel pagingNxFlag]
+    call userMapPage
+    test eax, eax
+    jnz .freePage
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.freePage:
+    mov rdi, rbx
+    call pmmFreePage
+.kill:
+    mov eax, [r12 + REGS_VECTOR]
     add eax, 128
     mov ecx, eax
     mov rax, [rel currentThread]

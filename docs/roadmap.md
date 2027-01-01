@@ -42,7 +42,9 @@ Done: user page tables for 4 and 5 level paging that share kernel mappings, per 
 
 Done: ring 3 exception handling that kills the faulting process with status 128 + vector and keeps the kernel running, per process file descriptor table and file system calls, exec that loads an ELF file from the ramfs into a fresh address space and replaces the current process image while keeping the pid, mkdir and unlink calls for directories, per process capabilities, and pipes owned by a process and closed on exit.
 
-Remaining: demand paging and process groups.
+Done: demand paging with a brk system call that sets the process heap break, a page fault handler that maps zeroed heap pages on demand for ring 3 accesses inside the break range, break inheritance on fork, break reset and fresh address space on exec, and a fresh address space with its own heap per demo run.
+
+Remaining: process groups, stack growth and page reclaim.
 
 ## Phase 8: drivers, storage and filesystems (partly done)
 

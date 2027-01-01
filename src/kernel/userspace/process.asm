@@ -103,6 +103,8 @@ procCreate:
     mov [rbx + PROC_LEVEL], r13d
     mov [rbx + PROC_OWNSROOT], r15d
     mov qword [rbx + PROC_CAPS], 0
+    mov rcx, USER_HEAP_BASE
+    mov [rbx + PROC_BREAK], rcx
     jmp .out
 .fail:
     mov eax, -1
