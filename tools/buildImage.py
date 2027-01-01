@@ -24,6 +24,13 @@ ROOT_SECTORS = ROOT_ENTRIES * 32 // SECTOR
 MEDIA = 0xF8
 EOC = 0xFFFF
 CLUSTER_SIZE = SPC * SECTOR
+FAT32_LBA = PART_LBA + PART_SECTORS
+FAT32_SECTORS = 70000
+FAT32_SPC = 1
+FAT32_RESERVED = 32
+FAT32_NUM_FATS = 2
+FAT32_ROOT_CLUSTER = 2
+FAT32_CLUSTER_SIZE = FAT32_SPC * SECTOR
 
 
 def fat_size(total_sectors):
@@ -80,6 +87,23 @@ def dirent_long(long_name, short, attr, cluster, size):
     return entries + dirent_short(short, attr, cluster, size)
 
 
+def make_fat32_boot_sector(fatsz):
+    bs = bytearray(SECTOR)
+    bs[0:3] = b"\xEB\x58\x90"
+    bs[3:11] = b"XKDVOL  "
+    struct.pack_into(
+        "<HBHBHHBHHHII", bs, 11,
+        SECTOR, FAT32_SPC, FAT32_RESERVED, FAT32_NUM_FATS, 0,
+        0, MEDIA, 0, 63, 255, FAT32_LBA, FAT32_SECTORS)
+    struct.pack_into(
+        "<IHHIHH", bs, 36, fatsz, 0, 0, FAT32_ROOT_CLUSTER, 1, 6)
+    struct.pack_into(
+        "<BBBI11s8s", bs, 64, 0x80, 0, 0x29, 0x584B4432,
+        b"XKD32      ", b"FAT32   ")
+    bs[510:512] = b"\x55\xAA"
+    return bytes(bs)
+
+
 def make_boot_sector(fatsz):
     bs = bytearray(SECTOR)
     bs[0:3] = b"\xEB\x3C\x90"
@@ -101,6 +125,11 @@ def pad_cluster(data):
     if len(data) > CLUSTER_SIZE:
         raise ValueError("directory does not fit in one cluster")
     return data.ljust(CLUSTER_SIZE, b"\x00")
+
+
+def pad_fat32(data):
+    n = max(1, (len(data) + FAT32_CLUSTER_SIZE - 1) // FAT32_CLUSTER_SIZE)
+    return data.ljust(n * FAT32_CLUSTER_SIZE, b"\x00")
 
 
 def pack(args):
@@ -194,8 +223,77 @@ def pack(args):
     volume += data
     volume += b"\x00" * (PART_SECTORS * SECTOR - len(volume))
 
+    fatsz32 = 1
+    while True:
+        clusters32 = (FAT32_SECTORS - FAT32_RESERVED - FAT32_NUM_FATS * fatsz32) // FAT32_SPC
+        need32 = ((clusters32 + 2) * 4 + SECTOR - 1) // SECTOR
+        if need32 <= fatsz32:
+            break
+        fatsz32 = need32
+    if not (65525 <= clusters32 <= 0x0FFFFFF4):
+        raise ValueError("FAT32 cluster count %d is out of range" % clusters32)
+
+    subdir32_cluster = 3
+    hello32_data = b"fat32 hello\n"
+    long32_data = b"long fat32 data\n" * 44
+    inner32_data = b"inner file\n"
+    chains32 = {
+        FAT32_ROOT_CLUSTER: [0x0FFFFFFF],
+        subdir32_cluster: [0x0FFFFFFF],
+    }
+    next32 = 4
+
+    def alloc32(file_data):
+        nonlocal next32
+        n = max(1, (len(file_data) + FAT32_CLUSTER_SIZE - 1) // FAT32_CLUSTER_SIZE)
+        first = next32
+        next32 += n
+        chain = [first + i + 1 for i in range(n - 1)] + [0x0FFFFFFF]
+        chains32[first] = chain
+        return first, n
+
+    hello32_cluster, _ = alloc32(hello32_data)
+    long32_cluster, _ = alloc32(long32_data)
+    inner32_cluster, _ = alloc32(inner32_data)
+    if next32 > clusters32 + 2:
+        raise ValueError("FAT32 files do not fit in the volume")
+
+    fat32 = [0] * (clusters32 + 2)
+    fat32[0] = 0x0FFFFFF8
+    fat32[1] = 0x0FFFFFFF
+    for first, chain in chains32.items():
+        for i, value in enumerate(chain):
+            fat32[first + i] = value
+    fat32_bytes = struct.pack("<%dI" % len(fat32), *fat32)
+    if len(fat32_bytes) > fatsz32 * SECTOR:
+        raise ValueError("FAT32 table overflow")
+    fat32_bytes = fat32_bytes.ljust(fatsz32 * SECTOR, b"\x00")
+
+    root32 = dirent("HELLO.TXT", 0x20, hello32_cluster, len(hello32_data)) \
+        + dirent_long("Long Fat32 Name.txt", b"LONGFA~1TXT", 0x20,
+                      long32_cluster, len(long32_data)) \
+        + dirent("SUB", 0x10, subdir32_cluster, 0)
+    sub32 = dirent(".", 0x10, subdir32_cluster, 0) \
+        + dirent("..", 0x10, 0, 0) \
+        + dirent("INNER.TXT", 0x20, inner32_cluster, len(inner32_data))
+    data32 = root32.ljust(FAT32_CLUSTER_SIZE, b"\x00")
+    data32 += sub32.ljust(FAT32_CLUSTER_SIZE, b"\x00")
+    data32 += pad_fat32(hello32_data)
+    data32 += pad_fat32(long32_data)
+    data32 += pad_fat32(inner32_data)
+
+    volume32 = bytearray()
+    volume32 += make_fat32_boot_sector(fatsz32)
+    volume32 += b"\x00" * ((FAT32_RESERVED - 1) * SECTOR)
+    volume32 += fat32_bytes * FAT32_NUM_FATS
+    volume32 += data32
+    if len(volume32) > FAT32_SECTORS * SECTOR:
+        raise ValueError("FAT32 volume overflow")
+    volume32 += b"\x00" * (FAT32_SECTORS * SECTOR - len(volume32))
+
     with open(args.out, "wb") as f:
         f.write(volume)
+        f.write(volume32)
 
     kernel_lba = PART_LBA + data_start_sector + (kernel_cluster - 2) * SPC
     kernel_sectors = (len(kernel) + SECTOR - 1) // SECTOR
@@ -218,14 +316,16 @@ def assemble(args):
         raise ValueError("invalid MBR image")
     if len(stage2) > 16 * SECTOR:
         raise ValueError("stage two exceeds 16 sectors")
-    if len(fat) != PART_SECTORS * SECTOR:
+    if len(fat) != (PART_SECTORS + FAT32_SECTORS) * SECTOR:
         raise ValueError("FAT volume has unexpected size")
 
     struct.pack_into("<I", mbr, 440, 0x584B4431)
     struct.pack_into("<B3sB3sII", mbr, 446, 0, b"\xFE\xFF\xFF", 0x0E,
                      b"\xFE\xFF\xFF", PART_LBA, PART_SECTORS)
+    struct.pack_into("<B3sB3sII", mbr, 462, 0, b"\xFE\xFF\xFF", 0x0C,
+                     b"\xFE\xFF\xFF", FAT32_LBA, FAT32_SECTORS)
 
-    total = (PART_LBA + PART_SECTORS) * SECTOR
+    total = (FAT32_LBA + FAT32_SECTORS) * SECTOR
     with open(args.out, "wb") as f:
         f.write(mbr)
         f.write(stage2.ljust(16 * SECTOR, b"\x00"))

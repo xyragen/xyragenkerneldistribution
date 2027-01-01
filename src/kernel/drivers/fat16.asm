@@ -692,10 +692,10 @@ fat16ReadFile:
     jae .failPop
     xor r12d, r12d
 .readSector:
-    cmp r12d, [rel fatSpc]
-    jae .nextCluster
     cmp r13, r15
     jae .success
+    cmp r12d, [rel fatSpc]
+    jae .nextCluster
     mov eax, ebx
     sub eax, 2
     mov ecx, [rel fatSpc]

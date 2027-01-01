@@ -66,6 +66,20 @@ runFat16Tests:
     cld
     repe cmpsq
     jne .fail
+    lea rdi, [rel fatPathKernel]
+    mov esi, 18
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 2048
+    call fat16ReadFile
+    cmp rax, 2048
+    jne .fail
+    lea rdi, [rel fatPathKernel]
+    mov esi, 18
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 4096
+    jne .fail
     lea rdi, [rel fatPathBoot]
     mov esi, 20
     lea rdx, [rel fatFileBuf]

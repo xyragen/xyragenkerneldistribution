@@ -65,9 +65,11 @@ extern pciRegistryScan
 extern pciBindDrivers
 extern ahciInit
 extern fat16Init
+extern fat32Init
 extern runPciTests
 extern runAhciTests
 extern runFat16Tests
+extern runFat32Tests
 extern runSchedulerTests
 
 section .bss
@@ -272,6 +274,7 @@ kernelMain:
     call pciBindDrivers
     call ahciInit
     call fat16Init
+    call fat32Init
 %endif
 
 %if CONFIG_SELFTEST
@@ -293,6 +296,7 @@ kernelMain:
     call runPciTests
     call runAhciTests
     call runFat16Tests
+    call runFat32Tests
 %endif
 %if CONFIG_PRIVACY
     call runPrivacyTests
