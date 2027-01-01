@@ -419,6 +419,8 @@ syscallDispatch:
     je .setuid
     cmp rax, SYS_SETGID
     je .setgid
+    cmp rax, SYS_KILL
+    je .kill
     mov rax, -ENOSYS
     jmp .ret
 
@@ -2493,6 +2495,54 @@ syscallDispatch:
     mov rax, -ESRCH
     jmp .ret
 
+; kill(rdi = pid, rsi = signal): records a pending signal for the target
+; process. Signal 0 only checks existence and permission. Root or a process
+; with the same uid may signal a target. Pending signals are delivered when
+; the target returns from a system call.
+.kill:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    cmp r13, 64
+    ja .killInval
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .killSrch
+    call procGet
+    test rax, rax
+    jz .killSrch
+    mov r14, rax
+    mov edi, ebx
+    call procGet
+    test rax, rax
+    jz .killSrch
+    mov r15, rax
+    mov ecx, [r14 + PROC_UID]
+    test ecx, ecx
+    jz .killAllowed
+    cmp ecx, [r15 + PROC_UID]
+    jne .killPerm
+.killAllowed:
+    test r13, r13
+    jz .killOk
+    mov ecx, r13d
+    dec ecx
+    mov eax, 1
+    shl eax, cl
+    or [r15 + PROC_PENDING], eax
+.killOk:
+    xor eax, eax
+    jmp .ret
+.killInval:
+    mov rax, -EINVAL
+    jmp .ret
+.killPerm:
+    mov rax, -EPERM
+    jmp .ret
+.killSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
 .time:
     call rtcUnixTime
     jmp .ret
@@ -2503,6 +2553,28 @@ syscallDispatch:
 
 .ret:
     mov [r12 + REGS_RAX], rax
+    mov rax, [rel currentThread]
+    test rax, rax
+    jz .retDone
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .retDone
+    mov r13d, edi
+    call procGet
+    test rax, rax
+    jz .retDone
+    mov ecx, [rax + PROC_PENDING]
+    test ecx, ecx
+    jz .retDone
+    mov dword [rax + PROC_PENDING], 0
+    bsf ecx, ecx
+    inc ecx
+    mov esi, ecx
+    mov edi, r13d
+    call procSignal
+    xor edi, edi
+    call threadExit
+.retDone:
     pop r15
     pop r14
     pop r13
