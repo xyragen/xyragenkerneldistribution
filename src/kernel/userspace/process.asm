@@ -22,6 +22,10 @@ global procCopyFds
 global procGetPgid
 global procSetPgid
 global procCopyPgid
+global procCopySession
+global procGetPpid
+global procGetSid
+global procSetSid
 
 extern userSpaceDestroy
 extern userTestStatus
@@ -118,6 +122,14 @@ procCreate:
     mov dword [rbx + PROC_FDS], FD_SPECIAL | FD_CONSOLE | 0
     mov dword [rbx + PROC_FDS + PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
     mov dword [rbx + PROC_FDS + 2 * PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
+    mov dword [rbx + PROC_SID], eax
+    mov dword [rbx + PROC_CWDLEN], 0
+    mov qword [rbx + PROC_CWD], 0
+    mov qword [rbx + PROC_CWD + 8], 0
+    mov qword [rbx + PROC_CWD + 16], 0
+    mov qword [rbx + PROC_CWD + 24], 0
+    mov qword [rbx + PROC_CWD + 32], 0
+    mov qword [rbx + PROC_CWD + 40], 0
     jmp .out
 .fail:
     mov eax, -1
@@ -412,6 +424,80 @@ procCopyPgid:
     pop r13
     pop r12
     pop rbx
+    ret
+
+; procCopySession(rdi = parent pid, rsi = child pid) -> eax = 0 ok, -1 bad
+; pid. Copies the session id and the working directory to the child.
+procCopySession:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12d, edi
+    mov r13d, esi
+    call procGet
+    test rax, rax
+    jz .bad
+    mov rbx, rax
+    mov edi, r13d
+    call procGet
+    test rax, rax
+    jz .bad
+    mov r14, rax
+    mov ecx, [rbx + PROC_SID]
+    mov [r14 + PROC_SID], ecx
+    mov ecx, [rbx + PROC_CWDLEN]
+    mov [r14 + PROC_CWDLEN], ecx
+    lea rsi, [rbx + PROC_CWD]
+    lea rdi, [r14 + PROC_CWD]
+    mov ecx, PROC_CWD_SIZE / 8
+    cld
+    rep movsq
+    xor eax, eax
+    jmp .out
+.bad:
+    mov eax, -1
+.out:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; procGetPpid(rdi = pid) -> eax = parent pid, or -1 for a bad pid.
+procGetPpid:
+    call procGet
+    test rax, rax
+    jz .bad
+    mov eax, [rax + PROC_PARENT]
+    ret
+.bad:
+    mov eax, -1
+    ret
+
+; procGetSid(rdi = pid) -> eax = session id, or -1 for a bad pid.
+procGetSid:
+    call procGet
+    test rax, rax
+    jz .bad
+    mov eax, [rax + PROC_SID]
+    ret
+.bad:
+    mov eax, -1
+    ret
+
+; procSetSid(rdi = pid) -> eax = new session id, or -1 for a bad pid.
+; The calling process becomes the leader of a new session.
+procSetSid:
+    call procGet
+    test rax, rax
+    jz .bad
+    mov ecx, [rax + PROC_PID]
+    mov [rax + PROC_SID], ecx
+    mov eax, ecx
+    ret
+.bad:
+    mov eax, -1
     ret
 
 ; procGetCaps(rdi = pid) -> rax = capability mask, or 0 for a bad pid.
