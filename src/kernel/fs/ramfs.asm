@@ -1,28 +1,18 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; In-memory file system. Sixteen fixed nodes with paths up to 48 bytes and
-; files up to 8192 bytes. A node is a file or a directory; the root
-; directory is implicit. Paths are slash separated relative names such as
-; "dir/file". A node can be created only when its parent directory exists.
+; In-memory file system. Sixteen fixed nodes per instance with paths up to
+; 48 bytes and files up to 8192 bytes. A node is a file or a directory; the
+; root directory is implicit. Paths are slash separated relative names such
+; as "dir/file". A node can be created only when its parent directory
+; exists. Each mount slot owns one instance table selected through the
+; global ramfsBase pointer.
 
 %include "vfs.inc"
 
-global vfsInit
-global vfsFind
-global vfsCreate
-global vfsMkdir
-global vfsUnlink
-global vfsReaddir
-global vfsRename
-global vfsTruncate
-global vfsRead
-global vfsWrite
-global vfsSize
-global vfsType
-global vfsStat
-global vfsPackId
-global vfsCheckFd
+global ramfsInit
+global ramfsOps
+global ramfsBase
 
 %define NODE_NAME       0
 %define NODE_NAMELEN    48
@@ -33,39 +23,89 @@ global vfsCheckFd
 %define NODE_DATA       68
 %define NODE_STRIDE     8260
 
+global ramfsNode
+global ramfsPackId
+global ramfsCheckFd
+global ramfsFind
+global ramfsCreate
+global ramfsMkdir
+global ramfsUnlink
+global ramfsReaddir
+global ramfsRename
+global ramfsTruncate
+global ramfsRead
+global ramfsWrite
+global ramfsSize
+global ramfsType
+global ramfsStat
+
 %define NODE_TYPE_FILE  0
 %define NODE_TYPE_DIR   1
+%define RAMFS_INSTANCE_STRIDE (RAMFS_MAX_FILES * NODE_STRIDE)
 
 section .bss
 alignb 16
-vfsNodes: resb RAMFS_MAX_FILES * NODE_STRIDE
-vfsGen: resd 1
+ramfsNodes: resb RAMFS_INSTANCES * RAMFS_INSTANCE_STRIDE
+ramfsBase: resq 1
+ramfsGen: resd 1
+
+section .rodata
+align 8
+ramfsOps:
+    dq ramfsFind
+    dq ramfsCreate
+    dq ramfsMkdir
+    dq ramfsUnlink
+    dq ramfsReaddir
+    dq ramfsRename
+    dq ramfsTruncate
+    dq ramfsRead
+    dq ramfsWrite
+    dq ramfsSize
+    dq ramfsType
+    dq ramfsStat
+    dq ramfsPackId
+    dq ramfsCheckFd
 
 section .text
 
-; vfsInit(): clears every node.
-vfsInit:
-    push rdi
+; ramfsInit(edi = instance) -> rax = instance base pointer, or 0 for an out
+; of range instance. Selects the instance as active and clears its nodes.
+; Instance 0 also resets the generation counter.
+ramfsInit:
     push rcx
-    push rax
-    lea rdi, [rel vfsNodes]
+    push rdx
     xor eax, eax
-    mov ecx, (RAMFS_MAX_FILES * NODE_STRIDE) / 8
+    cmp edi, RAMFS_INSTANCES
+    jae .out
+    imul rax, rdi, RAMFS_INSTANCE_STRIDE
+    lea rcx, [rel ramfsNodes]
+    add rax, rcx
+    mov [rel ramfsBase], rax
+    test edi, edi
+    jnz .keepGen
+    mov dword [rel ramfsGen], 0
+.keepGen:
+    mov rdx, rax
+    mov rdi, rax
+    xor eax, eax
+    mov ecx, RAMFS_INSTANCE_STRIDE / 8
+    cld
     rep stosq
-    mov dword [rel vfsGen], 0
-    pop rax
+    mov rax, rdx
+.out:
+    pop rdx
     pop rcx
-    pop rdi
     ret
 
-; vfsNode(edi = id) -> rax = node pointer or 0 for a bad or free id.
-vfsNode:
+; ramfsNode(edi = id) -> rax = node pointer or 0 for a bad or free id.
+ramfsNode:
     mov eax, edi
     dec eax
     cmp eax, RAMFS_MAX_FILES
     jae .bad
     imul rax, rax, NODE_STRIDE
-    lea rcx, [rel vfsNodes]
+    mov rcx, [rel ramfsBase]
     add rax, rcx
     cmp dword [rax + NODE_USED], 0
     je .bad
@@ -74,14 +114,14 @@ vfsNode:
     xor eax, eax
     ret
 
-; vfsPackId(edi = node id) -> eax = node id in the low 16 bits and the
+; ramfsPackId(edi = node id) -> eax = node id in the low 16 bits and the
 ; node generation in the high 16 bits, or -1 for a bad id.
-vfsPackId:
+ramfsPackId:
     push rbx
     mov ebx, edi
     and ebx, 0xFFFF
     mov edi, ebx
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .bad
     mov eax, [rax + NODE_GEN]
@@ -97,9 +137,9 @@ vfsPackId:
     pop rbx
     ret
 
-; vfsCheckFd(edi = packed fd word) -> eax = node id, or -1 when the node is
+; ramfsCheckFd(edi = packed fd word) -> eax = node id, or -1 when the node is
 ; free or its slot was reused with a new generation.
-vfsCheckFd:
+ramfsCheckFd:
     push rbx
     push r12
     mov ebx, edi
@@ -109,7 +149,7 @@ vfsCheckFd:
     test ebx, ebx
     jz .bad
     mov edi, ebx
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .bad
     cmp [rax + NODE_GEN], r12d
@@ -123,8 +163,8 @@ vfsCheckFd:
     pop rbx
     ret
 
-; vfsFind(rdi = path, esi = length) -> eax = id 1..16, or -1.
-vfsFind:
+; ramfsFind(rdi = path, esi = length) -> eax = id 1..16, or -1.
+ramfsFind:
     push rbx
     push r12
     push r13
@@ -136,7 +176,7 @@ vfsFind:
     ja .notFound
     mov r12, rdi
     mov r13d, esi
-    lea rbx, [rel vfsNodes]
+    mov rbx, [rel ramfsBase]
     mov r14d, 1
 .loop:
     cmp r14d, RAMFS_MAX_FILES
@@ -171,9 +211,9 @@ vfsFind:
     pop rbx
     ret
 
-; vfsParentOk(rdi = path, esi = length) -> eax = 1 when the parent directory
+; ramfsParentOk(rdi = path, esi = length) -> eax = 1 when the parent directory
 ; exists or is the implicit root, 0 otherwise. A trailing slash is rejected.
-vfsParentOk:
+ramfsParentOk:
     push rbx
     push r12
     push r13
@@ -202,11 +242,11 @@ vfsParentOk:
     jz .root
     mov rdi, r12
     mov esi, ecx
-    call vfsFind
+    call ramfsFind
     cmp eax, -1
     je .bad
     mov edi, eax
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .bad
     cmp dword [rax + NODE_TYPE], NODE_TYPE_DIR
@@ -222,8 +262,8 @@ vfsParentOk:
     pop rbx
     ret
 
-; vfsCreateNode(rdi = path, esi = length, edx = node type) -> eax = id or -1.
-vfsCreateNode:
+; ramfsCreateNode(rdi = path, esi = length, edx = node type) -> eax = id or -1.
+ramfsCreateNode:
     push rbx
     push rbp
     push r12
@@ -237,15 +277,15 @@ vfsCreateNode:
     jz .fail
     cmp r13d, RAMFS_NAME_MAX
     ja .fail
-    call vfsFind
+    call ramfsFind
     cmp eax, -1
     jne .fail
     mov rdi, r12
     mov esi, r13d
-    call vfsParentOk
+    call ramfsParentOk
     test eax, eax
     jz .fail
-    lea rbx, [rel vfsNodes]
+    mov rbx, [rel ramfsBase]
     mov r15d, 1
 .loop:
     cmp r15d, RAMFS_MAX_FILES
@@ -270,13 +310,13 @@ vfsCreateNode:
     inc ecx
     jmp .copy
 .copied:
-    mov eax, [rel vfsGen]
+    mov eax, [rel ramfsGen]
     inc eax
     and eax, 0xFFFF
     jnz .genOk
     inc eax
 .genOk:
-    mov [rel vfsGen], eax
+    mov [rel ramfsGen], eax
     mov [rbx + NODE_GEN], eax
     mov [rbx + NODE_NAMELEN], r13d
     mov dword [rbx + NODE_SIZE], 0
@@ -295,20 +335,20 @@ vfsCreateNode:
     pop rbx
     ret
 
-; vfsCreate(rdi = path, esi = length) -> eax = id or -1 when full, present
+; ramfsCreate(rdi = path, esi = length) -> eax = id or -1 when full, present
 ; or the parent directory is missing.
-vfsCreate:
+ramfsCreate:
     mov edx, NODE_TYPE_FILE
-    jmp vfsCreateNode
+    jmp ramfsCreateNode
 
-; vfsMkdir(rdi = path, esi = length) -> eax = id or -1.
-vfsMkdir:
+; ramfsMkdir(rdi = path, esi = length) -> eax = id or -1.
+ramfsMkdir:
     mov edx, NODE_TYPE_DIR
-    jmp vfsCreateNode
+    jmp ramfsCreateNode
 
-; vfsUnlink(rdi = path, esi = length) -> eax = 0 ok, -1 when missing or the
+; ramfsUnlink(rdi = path, esi = length) -> eax = 0 ok, -1 when missing or the
 ; directory still has children.
-vfsUnlink:
+ramfsUnlink:
     push rbx
     push rbp
     push r12
@@ -317,17 +357,17 @@ vfsUnlink:
     push r15
     mov r12, rdi
     mov r13d, esi
-    call vfsFind
+    call ramfsFind
     cmp eax, -1
     je .fail
     mov edi, eax
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .fail
     mov r15, rax
     cmp dword [r15 + NODE_TYPE], NODE_TYPE_DIR
     jne .remove
-    lea rbx, [rel vfsNodes]
+    mov rbx, [rel ramfsBase]
     xor ebp, ebp
 .childLoop:
     cmp ebp, RAMFS_MAX_FILES
@@ -374,9 +414,9 @@ vfsUnlink:
     pop rbx
     ret
 
-; vfsTruncate(edi = id) -> eax = 0 ok, -1 bad id or directory.
-vfsTruncate:
-    call vfsNode
+; ramfsTruncate(edi = id) -> eax = 0 ok, -1 bad id or directory.
+ramfsTruncate:
+    call ramfsNode
     test rax, rax
     jz .fail
     cmp dword [rax + NODE_TYPE], NODE_TYPE_FILE
@@ -388,9 +428,9 @@ vfsTruncate:
     mov eax, -1
     ret
 
-; vfsSize(edi = id) -> eax = size or -1.
-vfsSize:
-    call vfsNode
+; ramfsSize(edi = id) -> eax = size or -1.
+ramfsSize:
+    call ramfsNode
     test rax, rax
     jz .fail
     mov eax, [rax + NODE_SIZE]
@@ -399,9 +439,9 @@ vfsSize:
     mov eax, -1
     ret
 
-; vfsType(edi = id) -> eax = 0 file, 1 directory, -1 bad id.
-vfsType:
-    call vfsNode
+; ramfsType(edi = id) -> eax = 0 file, 1 directory, -1 bad id.
+ramfsType:
+    call ramfsNode
     test rax, rax
     jz .fail
     mov eax, [rax + NODE_TYPE]
@@ -410,9 +450,9 @@ vfsType:
     mov eax, -1
     ret
 
-; vfsRead(edi = id, esi = offset, rdx = kernel destination, ecx = length)
+; ramfsRead(edi = id, esi = offset, rdx = kernel destination, ecx = length)
 ; -> eax = bytes read or -1.
-vfsRead:
+ramfsRead:
     push rbx
     push r12
     push r13
@@ -423,7 +463,7 @@ vfsRead:
     mov r14, rdx
     mov r15d, ecx
     mov edi, r12d
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .fail
     cmp dword [rax + NODE_TYPE], NODE_TYPE_FILE
@@ -459,9 +499,9 @@ vfsRead:
     pop rbx
     ret
 
-; vfsWrite(edi = id, esi = offset, rdx = kernel source, ecx = length)
+; ramfsWrite(edi = id, esi = offset, rdx = kernel source, ecx = length)
 ; -> eax = bytes written or -1.
-vfsWrite:
+ramfsWrite:
     push rbx
     push r12
     push r13
@@ -472,7 +512,7 @@ vfsWrite:
     mov r14, rdx
     mov r15d, ecx
     mov edi, r12d
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .fail
     cmp dword [rax + NODE_TYPE], NODE_TYPE_FILE
@@ -514,10 +554,10 @@ vfsWrite:
     pop rbx
     ret
 
-; vfsReaddir(rdi = dir path, esi = dir path length, edx = index,
+; ramfsReaddir(rdi = dir path, esi = dir path length, edx = index,
 ; rcx = out buffer, r8 = out capacity) -> rax = child name length, 0 at end,
 ; or -1 for a bad path, a non directory or a buffer that is too small.
-vfsReaddir:
+ramfsReaddir:
     push rbx
     push rbp
     push r12
@@ -531,16 +571,16 @@ vfsReaddir:
     mov rbx, r8
     test r13d, r13d
     jz .rootDir
-    call vfsFind
+    call ramfsFind
     cmp eax, -1
     je .fail
     mov edi, eax
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .fail
     cmp dword [rax + NODE_TYPE], NODE_TYPE_DIR
     jne .fail
-    lea rbp, [rel vfsNodes]
+    mov rbp, [rel ramfsBase]
     xor r10d, r10d
     xor r11d, r11d
 .loop:
@@ -601,7 +641,7 @@ vfsReaddir:
     mov rax, r9
     jmp .out
 .rootDir:
-    lea rbp, [rel vfsNodes]
+    mov rbp, [rel ramfsBase]
     xor r10d, r10d
     xor r11d, r11d
 .rootLoop:
@@ -655,11 +695,11 @@ vfsReaddir:
     pop rbx
     ret
 
-; vfsRename(rdi = old path, esi = old length, rdx = new path,
+; ramfsRename(rdi = old path, esi = old length, rdx = new path,
 ; ecx = new length) -> eax = 0 ok, -1 when the source is missing, the
 ; target exists, the new parent is missing, the new path lies inside a
 ; moved directory or a child path would not fit.
-vfsRename:
+ramfsRename:
     push rbx
     push rbp
     push r12
@@ -681,22 +721,22 @@ vfsRename:
     ja .fail
     mov rdi, r12
     mov esi, r13d
-    call vfsFind
+    call ramfsFind
     cmp eax, -1
     je .fail
     mov edi, eax
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .fail
     mov rbx, rax
     mov rdi, r14
     mov esi, r15d
-    call vfsFind
+    call ramfsFind
     cmp eax, -1
     jne .fail
     mov rdi, r14
     mov esi, r15d
-    call vfsParentOk
+    call ramfsParentOk
     test eax, eax
     jz .fail
     cmp dword [rbx + NODE_TYPE], NODE_TYPE_DIR
@@ -716,7 +756,7 @@ vfsRename:
     cmp byte [r14 + r13], '/'
     je .fail
 .dirOk:
-    lea rbp, [rel vfsNodes]
+    mov rbp, [rel ramfsBase]
     xor r10d, r10d
 .childCheck:
     cmp r10d, RAMFS_MAX_FILES
@@ -751,7 +791,7 @@ vfsRename:
     inc r10d
     jmp .childCheck
 .applyDir:
-    lea rbp, [rel vfsNodes]
+    mov rbp, [rel ramfsBase]
     xor r10d, r10d
 .childApply:
     cmp r10d, RAMFS_MAX_FILES
@@ -846,16 +886,16 @@ vfsRename:
     pop rbx
     ret
 
-; vfsStat(rdi = path, esi = length, rdx = out buffer) -> eax = 0 ok, -1 bad
+; ramfsStat(rdi = path, esi = length, rdx = out buffer) -> eax = 0 ok, -1 bad
 ; path. Writes the node type at [rdx] and the size at [rdx + 4].
-vfsStat:
+ramfsStat:
     push rbx
     mov rbx, rdx
-    call vfsFind
+    call ramfsFind
     cmp eax, -1
     je .bad
     mov edi, eax
-    call vfsNode
+    call ramfsNode
     test rax, rax
     jz .bad
     mov ecx, [rax + NODE_TYPE]

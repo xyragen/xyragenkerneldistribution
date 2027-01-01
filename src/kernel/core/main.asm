@@ -46,6 +46,7 @@ extern runFsDirTests
 extern runFsListTests
 extern runFsStatTests
 extern runFsGenTests
+extern runVfsTests
 extern runRtcTests
 extern runPrivacyTests
 extern runUserTests
@@ -283,6 +284,7 @@ kernelMain:
     call runFsListTests
     call runFsStatTests
     call runFsGenTests
+    call runVfsTests
     call runCpuTests
     call runE820Tests
     call runPmmTests
