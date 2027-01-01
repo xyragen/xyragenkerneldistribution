@@ -6,6 +6,7 @@
 
 global runFsTests
 global runFsDirTests
+global runFsListTests
 
 extern testPass
 extern testFail
@@ -14,6 +15,8 @@ extern vfsFind
 extern vfsCreate
 extern vfsMkdir
 extern vfsUnlink
+extern vfsReaddir
+extern vfsRename
 extern vfsTruncate
 extern vfsRead
 extern vfsWrite
@@ -297,6 +300,225 @@ runFsDirTests:
     call testFail
 .out:
     pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+section .rodata
+nameList: db "ramfs readdir and rename", 0
+reasonList: db "ramfs readdir order, rename rules or child path rewrite failed", 0
+lNameDir: db "ld"
+lNameA: db "ld/a"
+lNameB: db "ld/b"
+lNameSub: db "ld/sub"
+lNameC: db "ld/sub/c"
+lNameNew: db "newd"
+lNameNewA: db "newd/a"
+lNameNewSubC: db "newd/sub/c"
+lNameNewSub: db "newd/sub"
+lNameSub2: db "newd/sub2"
+lNameSub2C: db "newd/sub2/c"
+lNameMoved: db "moved"
+lNameInto: db "ld/sub/x"
+
+section .bss
+alignb 8
+listOut: resb 16
+
+section .text
+
+; Directory listing and rename tests: readdir order, end of listing, file and
+; missing path reject, small buffer reject, rename onto an existing path
+; reject, rename into itself reject, directory rename with child rewrite,
+; subdirectory rename, file rename and missing source reject.
+runFsListTests:
+    push rbx
+    push r12
+    push r13
+    call vfsInit
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    call vfsMkdir
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameA]
+    mov esi, 4
+    call vfsCreate
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameB]
+    mov esi, 4
+    call vfsCreate
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameSub]
+    mov esi, 6
+    call vfsMkdir
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameC]
+    mov esi, 8
+    call vfsCreate
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    xor edx, edx
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    cmp rax, 1
+    jne .fail
+    cmp byte [rel listOut], 'a'
+    jne .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    mov edx, 1
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    cmp rax, 1
+    jne .fail
+    cmp byte [rel listOut], 'b'
+    jne .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    mov edx, 2
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    cmp rax, 3
+    jne .fail
+    cmp byte [rel listOut], 's'
+    jne .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    mov edx, 3
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    test rax, rax
+    jnz .fail
+    lea rdi, [rel lNameA]
+    mov esi, 4
+    xor edx, edx
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    cmp rax, -1
+    jne .fail
+    lea rdi, [rel lNameNew]
+    mov esi, 4
+    xor edx, edx
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    cmp rax, -1
+    jne .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    mov edx, 2
+    lea rcx, [rel listOut]
+    mov r8d, 2
+    call vfsReaddir
+    cmp rax, -1
+    jne .fail
+    lea rdi, [rel lNameA]
+    mov esi, 4
+    lea rdx, [rel lNameB]
+    mov ecx, 4
+    call vfsRename
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    lea rdx, [rel lNameInto]
+    mov ecx, 8
+    call vfsRename
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    lea rdx, [rel lNameNew]
+    mov ecx, 4
+    call vfsRename
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel lNameDir]
+    mov esi, 2
+    call vfsFind
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel lNameA]
+    mov esi, 4
+    call vfsFind
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel lNameNewA]
+    mov esi, 6
+    call vfsFind
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameNewSubC]
+    mov esi, 10
+    call vfsFind
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameNew]
+    mov esi, 4
+    mov edx, 2
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    cmp rax, 3
+    jne .fail
+    lea rdi, [rel lNameNewSub]
+    mov esi, 8
+    lea rdx, [rel lNameSub2]
+    mov ecx, 9
+    call vfsRename
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel lNameSub2C]
+    mov esi, 11
+    call vfsFind
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameNewA]
+    mov esi, 6
+    lea rdx, [rel lNameMoved]
+    mov ecx, 5
+    call vfsRename
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel lNameMoved]
+    mov esi, 5
+    call vfsFind
+    test eax, eax
+    js .fail
+    lea rdi, [rel lNameNewA]
+    mov esi, 6
+    call vfsFind
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel lNameNewA]
+    mov esi, 6
+    lea rdx, [rel lNameMoved]
+    mov ecx, 5
+    call vfsRename
+    cmp eax, -1
+    jne .fail
+    call vfsInit
+    lea rdi, [rel nameList]
+    call testPass
+    jmp .out
+.fail:
+    call vfsInit
+    lea rdi, [rel nameList]
+    lea rsi, [rel reasonList]
+    call testFail
+.out:
     pop r13
     pop r12
     pop rbx

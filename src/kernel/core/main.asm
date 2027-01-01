@@ -43,6 +43,7 @@ extern privacyInit
 extern vfsInit
 extern runFsTests
 extern runFsDirTests
+extern runFsListTests
 extern runPrivacyTests
 extern runUserTests
 extern testPass
@@ -259,6 +260,7 @@ kernelMain:
 %if CONFIG_SELFTEST
     call runFsTests
     call runFsDirTests
+    call runFsListTests
     call runCpuTests
     call runE820Tests
     call runPmmTests

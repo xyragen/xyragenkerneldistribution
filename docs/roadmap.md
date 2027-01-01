@@ -50,7 +50,9 @@ Remaining: process groups, stack growth and page reclaim.
 
 Done: PCI configuration space reads through ports 0xCF8 and 0xCFC with bounds checks, bus scan with multifunction handling, and a privacy gated vendor and device read for PCI identifiers; a ramfs in-memory file system with paths up to 48 bytes, files and directories, create, mkdir, lookup, unlink, write, read, truncate and size (files up to 8192 bytes), 8 open file slots per process and open, close, read, write, mkdir and unlink file system calls, with kernel and ring 3 tests under BIOS, UEFI and 5 level paging. Directories require an existing parent, an open of a directory is rejected, and a non-empty directory cannot be unlinked.
 
-Remaining: readdir and rename calls, mount points, a general virtual filesystem layer, PCI device registry and driver binding rules, AHCI, NVMe, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
+Done: readdir and rename, at the kernel layer and as system calls. readdir lists direct children by index and returns the name length, 0 at the end or -1. rename rejects a missing source, an existing target, a missing new parent and a directory moved inside itself, and rewrites child paths when a directory is renamed.
+
+Remaining: mount points, a general virtual filesystem layer, PCI device registry and driver binding rules, AHCI, NVMe, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 

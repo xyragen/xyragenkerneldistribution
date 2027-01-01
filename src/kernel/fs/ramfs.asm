@@ -13,6 +13,8 @@ global vfsFind
 global vfsCreate
 global vfsMkdir
 global vfsUnlink
+global vfsReaddir
+global vfsRename
 global vfsTruncate
 global vfsRead
 global vfsWrite
@@ -437,5 +439,294 @@ vfsWrite:
     pop r14
     pop r13
     pop r12
+    pop rbx
+    ret
+
+; vfsReaddir(rdi = dir path, esi = dir path length, edx = index,
+; rcx = out buffer, r8 = out capacity) -> rax = child name length, 0 at end,
+; or -1 for a bad path, a non directory or a buffer that is too small.
+vfsReaddir:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    mov r15, rcx
+    mov rbx, r8
+    call vfsFind
+    cmp eax, -1
+    je .fail
+    mov edi, eax
+    call vfsNode
+    test rax, rax
+    jz .fail
+    cmp dword [rax + NODE_TYPE], NODE_TYPE_DIR
+    jne .fail
+    lea rbp, [rel vfsNodes]
+    xor r10d, r10d
+    xor r11d, r11d
+.loop:
+    cmp r11d, RAMFS_MAX_FILES
+    jae .end
+    cmp dword [rbp + NODE_USED], 0
+    je .next
+    mov eax, [rbp + NODE_NAMELEN]
+    lea ecx, [r13d + 1]
+    cmp eax, ecx
+    jbe .next
+    xor ecx, ecx
+.cmpPrefix:
+    cmp ecx, r13d
+    jae .cmpSlash
+    mov al, [rbp + rcx]
+    cmp al, [r12 + rcx]
+    jne .next
+    inc ecx
+    jmp .cmpPrefix
+.cmpSlash:
+    cmp byte [rbp + r13], '/'
+    jne .next
+    mov ecx, r13d
+    inc ecx
+.hasSlash:
+    cmp ecx, [rbp + NODE_NAMELEN]
+    jae .direct
+    cmp byte [rbp + rcx], '/'
+    je .next
+    inc ecx
+    jmp .hasSlash
+.direct:
+    cmp r10d, r14d
+    je .found
+    inc r10d
+.next:
+    add rbp, NODE_STRIDE
+    inc r11d
+    jmp .loop
+.found:
+    mov eax, [rbp + NODE_NAMELEN]
+    sub eax, r13d
+    dec eax
+    cmp rax, rbx
+    ja .fail
+    mov r9, rax
+    lea rsi, [rbp + r13 + 1]
+    xor ecx, ecx
+.copyName:
+    cmp rcx, r9
+    jae .copied
+    mov al, [rsi + rcx]
+    mov [r15 + rcx], al
+    inc rcx
+    jmp .copyName
+.copied:
+    mov rax, r9
+    jmp .out
+.end:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov rax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; vfsRename(rdi = old path, esi = old length, rdx = new path,
+; ecx = new length) -> eax = 0 ok, -1 when the source is missing, the
+; target exists, the new parent is missing, the new path lies inside a
+; moved directory or a child path would not fit.
+vfsRename:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 72
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+    mov r15d, ecx
+    test r13d, r13d
+    jz .fail
+    test r15d, r15d
+    jz .fail
+    cmp r13d, RAMFS_NAME_MAX
+    ja .fail
+    cmp r15d, RAMFS_NAME_MAX
+    ja .fail
+    mov rdi, r12
+    mov esi, r13d
+    call vfsFind
+    cmp eax, -1
+    je .fail
+    mov edi, eax
+    call vfsNode
+    test rax, rax
+    jz .fail
+    mov rbx, rax
+    mov rdi, r14
+    mov esi, r15d
+    call vfsFind
+    cmp eax, -1
+    jne .fail
+    mov rdi, r14
+    mov esi, r15d
+    call vfsParentOk
+    test eax, eax
+    jz .fail
+    cmp dword [rbx + NODE_TYPE], NODE_TYPE_DIR
+    jne .fileRename
+    cmp r15d, r13d
+    jbe .dirOk
+    xor ecx, ecx
+.subCmp:
+    cmp ecx, r13d
+    jae .subSlash
+    mov al, [r14 + rcx]
+    cmp al, [r12 + rcx]
+    jne .dirOk
+    inc ecx
+    jmp .subCmp
+.subSlash:
+    cmp byte [r14 + r13], '/'
+    je .fail
+.dirOk:
+    lea rbp, [rel vfsNodes]
+    xor r10d, r10d
+.childCheck:
+    cmp r10d, RAMFS_MAX_FILES
+    jae .applyDir
+    cmp dword [rbp + NODE_USED], 0
+    je .childNext
+    cmp rbp, rbx
+    je .childNext
+    mov eax, [rbp + NODE_NAMELEN]
+    lea ecx, [r13d + 1]
+    cmp eax, ecx
+    jbe .childNext
+    xor ecx, ecx
+.ccmp:
+    cmp ecx, r13d
+    jae .cslash
+    mov al, [rbp + rcx]
+    cmp al, [r12 + rcx]
+    jne .childNext
+    inc ecx
+    jmp .ccmp
+.cslash:
+    cmp byte [rbp + r13], '/'
+    jne .childNext
+    mov eax, [rbp + NODE_NAMELEN]
+    sub eax, r13d
+    add eax, r15d
+    cmp eax, RAMFS_NAME_MAX
+    ja .fail
+.childNext:
+    add rbp, NODE_STRIDE
+    inc r10d
+    jmp .childCheck
+.applyDir:
+    lea rbp, [rel vfsNodes]
+    xor r10d, r10d
+.childApply:
+    cmp r10d, RAMFS_MAX_FILES
+    jae .renameSelf
+    cmp dword [rbp + NODE_USED], 0
+    je .caNext
+    cmp rbp, rbx
+    je .caNext
+    mov eax, [rbp + NODE_NAMELEN]
+    lea ecx, [r13d + 1]
+    cmp eax, ecx
+    jbe .caNext
+    xor ecx, ecx
+.cacmp:
+    cmp ecx, r13d
+    jae .caslash
+    mov al, [rbp + rcx]
+    cmp al, [r12 + rcx]
+    jne .caNext
+    inc ecx
+    jmp .cacmp
+.caslash:
+    cmp byte [rbp + r13], '/'
+    jne .caNext
+    xor ecx, ecx
+.copyNew:
+    cmp ecx, r15d
+    jae .copySuffix
+    mov al, [r14 + rcx]
+    mov [rsp + rcx], al
+    inc ecx
+    jmp .copyNew
+.copySuffix:
+    mov eax, [rbp + NODE_NAMELEN]
+    sub eax, r13d
+    mov r9d, eax
+    lea rsi, [rbp + r13]
+    lea rdi, [rsp + r15]
+    mov rcx, r9
+    cld
+    rep movsb
+    mov edx, r9d
+    add edx, r15d
+    mov [rbp + NODE_NAMELEN], edx
+    xor ecx, ecx
+.store:
+    cmp ecx, edx
+    jae .caNext
+    mov al, [rsp + rcx]
+    mov [rbp + rcx], al
+    inc ecx
+    jmp .store
+.caNext:
+    add rbp, NODE_STRIDE
+    inc r10d
+    jmp .childApply
+.renameSelf:
+    xor ecx, ecx
+.selfCopy:
+    cmp ecx, r15d
+    jae .selfDone
+    mov al, [r14 + rcx]
+    mov [rbx + rcx], al
+    inc ecx
+    jmp .selfCopy
+.selfDone:
+    mov [rbx + NODE_NAMELEN], r15d
+    xor eax, eax
+    jmp .out
+.fileRename:
+    xor ecx, ecx
+.fileCopy:
+    cmp ecx, r15d
+    jae .fileDone
+    mov al, [r14 + rcx]
+    mov [rbx + rcx], al
+    inc ecx
+    jmp .fileCopy
+.fileDone:
+    mov [rbx + NODE_NAMELEN], r15d
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    add rsp, 72
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
     ret

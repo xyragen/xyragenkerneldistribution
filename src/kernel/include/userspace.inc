@@ -28,6 +28,8 @@
 %define SYS_UNLINK              20
 %define SYS_CAPS                21
 %define SYS_BRK                 22
+%define SYS_READDIR             24
+%define SYS_RENAME              25
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000

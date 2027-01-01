@@ -46,6 +46,8 @@ extern vfsFind
 extern vfsCreate
 extern vfsMkdir
 extern vfsUnlink
+extern vfsReaddir
+extern vfsRename
 extern vfsType
 extern vfsTruncate
 extern vfsRead
@@ -133,6 +135,10 @@ syscallDispatch:
     je .caps
     cmp rax, SYS_BRK
     je .brk
+    cmp rax, SYS_READDIR
+    je .readdir
+    cmp rax, SYS_RENAME
+    je .rename
     mov rax, -1
     jmp .ret
 
@@ -841,6 +847,131 @@ syscallDispatch:
 .unlinkBadPop:
     add rsp, 64
 .unlinkBad:
+    mov rax, -1
+    jmp .ret
+
+; readdir(rdi = path pointer, rsi = path length, rdx = index,
+; rcx = user buffer, r8 = capacity): returns the child name length, 0 at
+; the end of the directory or -1 on error.
+.readdir:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov r15, [r12 + REGS_RCX]
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .rdBad
+    test r13, r13
+    jz .rdBad
+    mov rbp, [r12 + REGS_R8]
+    test rbp, rbp
+    jz .rdBad
+    mov rax, RAMFS_NAME_MAX
+    cmp rbp, rax
+    jbe .rdCapOk
+    mov rbp, rax
+.rdCapOk:
+    mov rdi, r15
+    mov rsi, rbp
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .rdBad
+    sub rsp, 128
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .rdBadPop
+    mov rdi, rsp
+    mov esi, r13d
+    mov edx, r14d
+    lea rcx, [rsp + 64]
+    mov r8, rbp
+    call vfsReaddir
+    test rax, rax
+    js .rdBadPop
+    test rax, rax
+    jz .rdDone
+    mov r14, rax
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, r15
+    lea rsi, [rsp + 64]
+    mov rdx, r14
+    call userCopyToUser
+    test eax, eax
+    jnz .rdBadPop
+    mov rax, r14
+    add rsp, 128
+    jmp .ret
+.rdDone:
+    xor eax, eax
+    add rsp, 128
+    jmp .ret
+.rdBadPop:
+    add rsp, 128
+.rdBad:
+    mov rax, -1
+    jmp .ret
+
+; rename(rdi = old path pointer, rsi = old length, rdx = new path pointer,
+; rcx = new length): renames a file or a directory and its children.
+.rename:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov r15, [r12 + REGS_RCX]
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .renBad
+    test r13, r13
+    jz .renBad
+    mov rdi, r14
+    mov rsi, r15
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .renBad
+    test r15, r15
+    jz .renBad
+    sub rsp, 128
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .renBadPop
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    lea rdi, [rsp + 64]
+    mov rsi, r14
+    mov rdx, r15
+    call userCopyFromUser
+    test eax, eax
+    jnz .renBadPop
+    mov rdi, rsp
+    mov esi, r13d
+    lea rdx, [rsp + 64]
+    mov ecx, r15d
+    call vfsRename
+    movsxd rax, eax
+    add rsp, 128
+    jmp .ret
+.renBadPop:
+    add rsp, 128
+.renBad:
     mov rax, -1
     jmp .ret
 

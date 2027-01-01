@@ -426,6 +426,132 @@ start:
     test rax, rax
     jnz .failDir
 
+    ; Directory listing and rename from ring 3.
+    lea rdi, [rel listDir]
+    mov esi, listDirEnd - listDir
+    mov eax, SYS_MKDIR
+    int 0x80
+    test rax, rax
+    jnz .failList
+    lea rdi, [rel listA]
+    mov esi, listAEnd - listA
+    mov edx, 1
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failList
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel listB]
+    mov esi, listBEnd - listB
+    mov edx, 1
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failList
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel listDir]
+    mov esi, listDirEnd - listDir
+    xor edx, edx
+    lea rcx, [rel listBuf]
+    mov r8d, 8
+    mov eax, SYS_READDIR
+    int 0x80
+    cmp rax, 1
+    jne .failList
+    cmp byte [rel listBuf], 'a'
+    jne .failList
+    lea rdi, [rel listDir]
+    mov esi, listDirEnd - listDir
+    mov edx, 1
+    lea rcx, [rel listBuf]
+    mov r8d, 8
+    mov eax, SYS_READDIR
+    int 0x80
+    cmp rax, 1
+    jne .failList
+    cmp byte [rel listBuf], 'b'
+    jne .failList
+    lea rdi, [rel listDir]
+    mov esi, listDirEnd - listDir
+    mov edx, 2
+    lea rcx, [rel listBuf]
+    mov r8d, 8
+    mov eax, SYS_READDIR
+    int 0x80
+    test rax, rax
+    jnz .failList
+    ; Rename onto an existing name fails.
+    lea rdi, [rel listA]
+    mov esi, listAEnd - listA
+    lea rdx, [rel listB]
+    mov ecx, listBEnd - listB
+    mov eax, SYS_RENAME
+    int 0x80
+    cmp rax, -1
+    jne .failList
+    ; Rename the directory: the child path follows.
+    lea rdi, [rel listDir]
+    mov esi, listDirEnd - listDir
+    lea rdx, [rel listDirNew]
+    mov ecx, listDirNewEnd - listDirNew
+    mov eax, SYS_RENAME
+    int 0x80
+    test rax, rax
+    jnz .failList
+    lea rdi, [rel listA]
+    mov esi, listAEnd - listA
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -1
+    jne .failList
+    lea rdi, [rel listANew]
+    mov esi, listANewEnd - listANew
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failList
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; Rename a file inside the renamed directory.
+    lea rdi, [rel listANew]
+    mov esi, listANewEnd - listANew
+    lea rdx, [rel listAC]
+    mov ecx, listACEnd - listAC
+    mov eax, SYS_RENAME
+    int 0x80
+    test rax, rax
+    jnz .failList
+    lea rdi, [rel listAC]
+    mov esi, listACEnd - listAC
+    mov edx, 1
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failList
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; Clean up the renamed directory.
+    lea rdi, [rel listBNew]
+    mov esi, listBNewEnd - listBNew
+    mov eax, SYS_UNLINK
+    int 0x80
+    lea rdi, [rel listAC]
+    mov esi, listACEnd - listAC
+    mov eax, SYS_UNLINK
+    int 0x80
+    lea rdi, [rel listDirNew]
+    mov esi, listDirNewEnd - listDirNew
+    mov eax, SYS_UNLINK
+    int 0x80
+
     ; exec: a missing file fails and leaves the process alive.
     lea rdi, [rel badExecName]
     mov esi, badExecNameEnd - badExecName
@@ -581,6 +707,9 @@ start:
     jmp .exit
 .failDemand:
     mov edi, 17
+    jmp .exit
+.failList:
+    mov edi, 18
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -609,8 +738,23 @@ missingParentName: db "nodir/x"
 missingParentNameEnd:
 nestedData: db "nested file"
 nestedDataEnd:
+listDir: db "ldir"
+listDirEnd:
+listDirNew: db "mdir"
+listDirNewEnd:
+listA: db "ldir/a"
+listAEnd:
+listB: db "ldir/b"
+listBEnd:
+listANew: db "mdir/a"
+listANewEnd:
+listBNew: db "mdir/b"
+listBNewEnd:
+listAC: db "mdir/c"
+listACEnd:
 
 section .bss
 alignb 8
 pipeBuf: resb 32
 fileBuf: resb 32
+listBuf: resb 8
