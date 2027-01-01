@@ -267,6 +267,8 @@ kernelMain:
     call consolePutChar
     call pciRegistryInit
     call pciRegistryScan
+    xor edi, edi
+    xor esi, esi
     call pciBindDrivers
     call ahciInit
     call fat16Init

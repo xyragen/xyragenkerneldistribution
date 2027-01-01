@@ -19,6 +19,8 @@ extern pciDevices
 extern pciDeviceCount
 extern privacyInit
 extern privacyAuditTotal
+extern privacyAddRule
+extern privacyRemoveRule
 extern testPass
 extern testFail
 
@@ -116,11 +118,42 @@ runPciTests:
     call pciFindClass
     cmp eax, -1
     jne .regFail
+    ; A non kernel subject without the PCI capability stays unbound.
+    mov edi, 7
+    xor esi, esi
+    call pciBindDrivers
+    test eax, eax
+    jnz .regFail
+    cmp dword [rbx + PCI_DEV_DRIVER], PCI_DRV_NONE
+    jne .regFail
+    ; An explicit deny rule blocks binding even for the kernel subject.
+    mov edi, PRIV_CLASS_PCI
+    xor esi, esi
+    mov edx, PRIV_ACTION_DENY
+    call privacyAddRule
+    test eax, eax
+    jnz .regFail
+    xor edi, edi
+    xor esi, esi
+    call pciBindDrivers
+    test eax, eax
+    jnz .regFail
+    cmp dword [rbx + PCI_DEV_DRIVER], PCI_DRV_NONE
+    jne .regFail
+    mov edi, PRIV_CLASS_PCI
+    xor esi, esi
+    call privacyRemoveRule
+    test eax, eax
+    jnz .regFail
+    xor edi, edi
+    xor esi, esi
     call pciBindDrivers
     test eax, eax
     jz .regFail
     cmp dword [rbx + PCI_DEV_DRIVER], PCI_DRV_AHCI
     jne .regFail
+    xor edi, edi
+    xor esi, esi
     call pciBindDrivers
     test eax, eax
     jnz .regFail

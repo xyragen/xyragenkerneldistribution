@@ -12,11 +12,15 @@ extern testPass
 extern testFail
 extern fat16Init
 extern fat16ReadFile
+extern fat16WriteFile
+extern fat16DeleteFile
 extern __kernel_start
 
 section .rodata
 tFat: db "fat16 volume", 0
 rFat: db "fat16 mount, path lookup or file read failed", 0
+tFatWrite: db "fat16 write and delete", 0
+rFatWrite: db "fat16 write, truncate or delete failed", 0
 fatPathKernel: db "EFI/XKD/KERNEL.BIN"
 fatPathBoot: db "EFI/BOOT/BOOTX64.EFI"
 fatPathMissing: db "EFI/NOPE.TXT"
@@ -25,16 +29,23 @@ fatPathLong: db "EFI/XKD/Long File Name.txt"
 fatPathLongLower: db "efi/xkd/long file name.txt"
 fatPathLongShort: db "EFI/XKD/LONGFI~1.TXT"
 fatLongExpect: db "long file data", 10
+fatPathTmp: db "EFI/XKD/TMP.TXT"
+fatPathNew: db "EFI/XKD/NEWFILE.TXT"
+fatPathBadParent: db "EFI/NOPE/X.TXT"
+fatPathTooLong: db "EFI/XKD/TooLongFile.txt"
 
 section .bss
 alignb 8
 fatFileBuf: resb 512
+fatWriteBuf: resb 4096
+fatReadBuf: resb 4096
 
 section .text
 runFat16Tests:
     push rbx
     push r12
     push r13
+    push r14
     call fat16Init
     test eax, eax
     jnz .fail
@@ -114,12 +125,145 @@ runFat16Tests:
     jne .fail
     lea rdi, [rel tFat]
     call testPass
+    ; Write, read back, shorten and truncate TMP.TXT; then create,
+    ; read back and delete NEWFILE.TXT. Both restore the image contents.
+    xor ecx, ecx
+.fill:
+    mov eax, ecx
+    imul eax, eax, 7
+    add eax, 3
+    and eax, 0xFF
+    lea rdi, [rel fatWriteBuf]
+    mov [rdi + rcx], al
+    inc ecx
+    cmp ecx, 3000
+    jb .fill
+    lea rdi, [rel fatPathTmp]
+    mov esi, 15
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 3000
+    call fat16WriteFile
+    cmp rax, 3000
+    jne .writeFail
+    lea rdi, [rel fatPathTmp]
+    mov esi, 15
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 3000
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 3000
+    cld
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathTmp]
+    mov esi, 15
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 100
+    call fat16WriteFile
+    cmp rax, 100
+    jne .writeFail
+    lea rdi, [rel fatPathTmp]
+    mov esi, 15
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 100
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 100
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathTmp]
+    mov esi, 15
+    lea rdx, [rel fatWriteBuf]
+    xor ecx, ecx
+    call fat16WriteFile
+    test rax, rax
+    jnz .writeFail
+    lea rdi, [rel fatPathTmp]
+    mov esi, 15
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    test rax, rax
+    jnz .writeFail
+    ; New file creation uses the next free directory slot.
+    lea rdi, [rel fatPathNew]
+    mov esi, 19
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 700
+    call fat16WriteFile
+    cmp rax, 700
+    jne .writeFail
+    lea rdi, [rel fatPathNew]
+    mov esi, 19
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 700
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 700
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathNew]
+    mov esi, 19
+    call fat16DeleteFile
+    test eax, eax
+    jnz .writeFail
+    lea rdi, [rel fatPathNew]
+    mov esi, 19
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, -1
+    jne .writeFail
+    ; Reject a directory, a missing parent and a name longer than 8.3.
+    lea rdi, [rel fatPathDir]
+    mov esi, 7
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 10
+    call fat16WriteFile
+    cmp rax, -1
+    jne .writeFail
+    lea rdi, [rel fatPathBadParent]
+    mov esi, 14
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 10
+    call fat16WriteFile
+    cmp rax, -1
+    jne .writeFail
+    lea rdi, [rel fatPathTooLong]
+    mov esi, 23
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 10
+    call fat16WriteFile
+    cmp rax, -1
+    jne .writeFail
+    lea rdi, [rel fatPathLong]
+    mov esi, 26
+    call fat16DeleteFile
+    cmp eax, -1
+    jne .writeFail
+    lea rdi, [rel tFatWrite]
+    call testPass
+    jmp .out
+.writeFail:
+    lea rdi, [rel tFatWrite]
+    lea rsi, [rel rFatWrite]
+    call testFail
     jmp .out
 .fail:
     lea rdi, [rel tFat]
     lea rsi, [rel rFat]
     call testFail
 .out:
+    pop r14
     pop r13
     pop r12
     pop rbx

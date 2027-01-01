@@ -1,20 +1,25 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; Read only FAT16 driver on top of the AHCI block driver. fat16Init reads
+; Read and write FAT16 driver on top of the AHCI block driver. fat16Init reads
 ; the MBR partition entry and the boot sector, checks the BPB geometry and
 ; the FAT16 cluster count range, and records the FAT, root and data
 ; sector bases. Paths are slash separated names such as
 ; "EFI/XKD/KERNEL.BIN". A component matches an 8.3 name or a long file name
 ; collected from the preceding LFN entries, without ASCII case. Reads
 ; follow the cluster chain one sector at a time through a single sector
-; buffer.
+; buffer. fat16WriteFile creates or replaces an 8.3 file, allocates and
+; frees clusters in every FAT copy and writes the directory entry;
+; fat16DeleteFile frees the chain and removes the entry.
 
 global fat16Init
 global fat16ReadFile
+global fat16WriteFile
+global fat16DeleteFile
 global fat16Ready
 
 extern ahciReadSector
+extern ahciWriteSector
 extern ahciSectorCount
 extern ahciReady
 
@@ -22,7 +27,8 @@ section .bss
 alignb 8
 fatSectorBuf: resb 512
 fatShortBuf: resb 16
-fatEntryOut: resb 16
+fatEntryOut: resb 24
+fatEntryBuf: resb 32
 fatCompPtr: resq 1
 fatCompLen: resd 1
 fatShortValid: resd 1
@@ -37,7 +43,9 @@ fatFatLba: resd 1
 fatRootLba: resd 1
 fatDataLba: resd 1
 fatFatSize: resd 1
+fatNumFats: resd 1
 fatClusterCount: resd 1
+fatCurLba: resd 1
 fat16Ready: resb 1
 
 section .text
@@ -248,6 +256,12 @@ fat16ScanSector:
     mov [r12 + 4], eax
     movzx eax, byte [rbx + 11]
     mov [r12 + 8], eax
+    mov eax, [rel fatCurLba]
+    mov [r12 + 12], eax
+    lea rax, [rbx]
+    lea rcx, [rel fatSectorBuf]
+    sub rax, rcx
+    mov [r12 + 16], eax
     call fat16ResetLfn
     xor eax, eax
     jmp .out
@@ -362,6 +376,7 @@ fat16FindEntry:
     jae .fail
     mov edi, [rel fatRootLba]
     add edi, r15d
+    mov [rel fatCurLba], edi
     lea rsi, [rel fatSectorBuf]
     call ahciReadSector
     test eax, eax
@@ -392,6 +407,7 @@ fat16FindEntry:
     add eax, r15d
     add eax, [rel fatDataLba]
     mov edi, eax
+    mov [rel fatCurLba], edi
     lea rsi, [rel fatSectorBuf]
     call ahciReadSector
     test eax, eax
@@ -503,6 +519,10 @@ fat16Lookup:
     mov [r14 + 4], eax
     mov eax, [rel fatEntryOut + 8]
     mov [r14 + 8], eax
+    mov eax, [rel fatEntryOut + 12]
+    mov [r14 + 12], eax
+    mov eax, [rel fatEntryOut + 16]
+    mov [r14 + 16], eax
     xor eax, eax
     jmp .out
 .fail:
@@ -581,6 +601,7 @@ fat16Init:
     mov [rel fatSpc], r14d
     mov [rel fatRootEntries], ebx
     mov [rel fatFatSize], r9d
+    mov [rel fatNumFats], r10d
     mov eax, ebx
     add eax, 15
     shr eax, 4
@@ -643,7 +664,7 @@ fat16ReadFile:
     mov r15, rcx
     cmp byte [rel fat16Ready], 1
     jne .fail
-    sub rsp, 16
+    sub rsp, 32
     lea rdx, [rsp]
     call fat16Lookup
     test eax, eax
@@ -711,16 +732,666 @@ fat16ReadFile:
     jmp .readCluster
 .success:
     mov rax, r13
-    add rsp, 16
+    add rsp, 32
     jmp .out
 .success0:
     xor eax, eax
-    add rsp, 16
+    add rsp, 32
     jmp .out
 .failPop:
-    add rsp, 16
+    add rsp, 32
 .fail:
     mov rax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat16FatSet(edi = cluster, esi = value) -> eax = 0 ok, -1 on error.
+; Writes the 16 bit entry to every FAT copy.
+fat16FatSet:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12d, edi
+    mov r13d, esi
+    xor r14d, r14d
+.copyLoop:
+    cmp r14d, [rel fatNumFats]
+    jae .ok
+    mov eax, r12d
+    shl eax, 1
+    mov ebx, eax
+    shr eax, 9
+    mov ecx, [rel fatFatSize]
+    imul ecx, r14d
+    add eax, ecx
+    add eax, [rel fatFatLba]
+    mov r15d, eax
+    mov edi, eax
+    lea rsi, [rel fatSectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    and ebx, 511
+    lea rcx, [rel fatSectorBuf]
+    mov [rcx + rbx], r13w
+    mov edi, r15d
+    lea rsi, [rel fatSectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    inc r14d
+    jmp .copyLoop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat16AllocCluster() -> eax = new cluster marked end of chain, or -1 when
+; no free cluster exists or a FAT read or write fails.
+fat16AllocCluster:
+    push rbx
+    push r12
+    mov r12d, 2
+.loop:
+    mov eax, [rel fatClusterCount]
+    add eax, 2
+    cmp r12d, eax
+    jae .none
+    mov edi, r12d
+    call fat16FatNext
+    cmp eax, -1
+    je .none
+    test eax, eax
+    jnz .next
+    mov edi, r12d
+    mov esi, 0xFFFF
+    call fat16FatSet
+    test eax, eax
+    jnz .none
+    mov eax, r12d
+    jmp .out
+.next:
+    inc r12d
+    jmp .loop
+.none:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; fat16FreeChain(edi = first cluster) -> eax = 0 ok, -1 on error. Clears
+; every FAT entry in the chain and zeroes the data sectors of each cluster.
+fat16FreeChain:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12d, edi
+.loop:
+    cmp r12d, 2
+    jb .ok
+    cmp r12d, 0xFFF8
+    jae .ok
+    mov edi, r12d
+    call fat16FatNext
+    cmp eax, -1
+    je .fail
+    mov r13d, eax
+    xor ebx, ebx
+.secLoop:
+    cmp ebx, [rel fatSpc]
+    jae .entries
+    mov eax, r12d
+    sub eax, 2
+    mov ecx, [rel fatSpc]
+    imul eax, ecx
+    add eax, ebx
+    add eax, [rel fatDataLba]
+    mov r14d, eax
+    lea rdi, [rel fatSectorBuf]
+    xor eax, eax
+    mov ecx, 64
+    cld
+    rep stosq
+    mov edi, r14d
+    lea rsi, [rel fatSectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    inc ebx
+    jmp .secLoop
+.entries:
+    mov edi, r12d
+    xor esi, esi
+    call fat16FatSet
+    test eax, eax
+    jnz .fail
+    mov eax, r13d
+    cmp eax, 0xFFF8
+    jae .ok
+    cmp eax, 2
+    jb .ok
+    mov r12d, eax
+    jmp .loop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat16ScanFree(edi = sector lba, rsi = out record) -> eax = 0 free entry
+; found, 1 none in this sector, -1 on read error. A slot is free when its
+; first byte is 0x00 (end marker) or 0xE5 (deleted). Records the sector,
+; byte offset and original first byte.
+fat16ScanFree:
+    push rbx
+    push r12
+    mov r12d, edi
+    mov rbx, rsi
+    lea rsi, [rel fatSectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .bad
+    xor ecx, ecx
+.loop:
+    cmp ecx, 16
+    jae .none
+    mov eax, ecx
+    shl eax, 5
+    lea rdx, [rel fatSectorBuf]
+    add rdx, rax
+    movzx eax, byte [rdx]
+    test eax, eax
+    jz .found
+    cmp eax, 0xE5
+    je .found
+    inc ecx
+    jmp .loop
+.found:
+    mov [rbx + 12], r12d
+    mov eax, ecx
+    shl eax, 5
+    mov [rbx + 16], eax
+    lea rdx, [rel fatSectorBuf]
+    add rdx, rax
+    movzx eax, byte [rdx]
+    mov [rbx + 20], eax
+    xor eax, eax
+    jmp .out
+.none:
+    mov eax, 1
+    jmp .out
+.bad:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; fat16FindFreeSlot(edi = directory cluster, 0 for root, rsi = out record)
+; -> eax = 0 found, -1 full or read error.
+fat16FindFreeSlot:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12d, edi
+    mov r14, rsi
+    test r12d, r12d
+    jnz .cluster
+    xor r15d, r15d
+.rootLoop:
+    cmp r15d, [rel fatRootSectors]
+    jae .fail
+    mov edi, [rel fatRootLba]
+    add edi, r15d
+    mov rsi, r14
+    call fat16ScanFree
+    test eax, eax
+    jz .ok
+    js .fail
+    inc r15d
+    jmp .rootLoop
+.cluster:
+    mov ebx, r12d
+.clusterLoop:
+    cmp ebx, 2
+    jb .fail
+    cmp ebx, 0xFFF8
+    jae .fail
+    xor r15d, r15d
+.sectorLoop:
+    cmp r15d, [rel fatSpc]
+    jae .nextCluster
+    mov eax, ebx
+    sub eax, 2
+    mov ecx, [rel fatSpc]
+    imul eax, ecx
+    add eax, r15d
+    add eax, [rel fatDataLba]
+    mov edi, eax
+    mov rsi, r14
+    call fat16ScanFree
+    test eax, eax
+    jz .ok
+    js .fail
+    inc r15d
+    jmp .sectorLoop
+.nextCluster:
+    mov edi, ebx
+    call fat16FatNext
+    cmp eax, -1
+    je .fail
+    mov ebx, eax
+    jmp .clusterLoop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat16StoreEntry(rdi = record with cluster at 0, size at 4, lba at 12 and
+; offset at 16) -> eax = 0 ok, -1 on error. Writes a plain 8.3 archive
+; entry with the name from fatShortBuf into the recorded directory slot.
+fat16StoreEntry:
+    push rbx
+    push r12
+    mov r12, rdi
+    lea rdi, [rel fatEntryBuf]
+    xor eax, eax
+    mov ecx, 4
+    cld
+    rep stosq
+    lea rsi, [rel fatShortBuf]
+    lea rdi, [rel fatEntryBuf]
+    mov ecx, 11
+    rep movsb
+    mov byte [rel fatEntryBuf + 11], 0x20
+    mov eax, [r12]
+    mov [rel fatEntryBuf + 26], ax
+    shr eax, 16
+    mov [rel fatEntryBuf + 20], ax
+    mov eax, [r12 + 4]
+    mov [rel fatEntryBuf + 28], eax
+    mov edi, [r12 + 12]
+    lea rsi, [rel fatSectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    mov eax, [r12 + 16]
+    lea rdi, [rel fatSectorBuf]
+    add rdi, rax
+    lea rsi, [rel fatEntryBuf]
+    mov ecx, 4
+    cld
+    rep movsq
+    mov edi, [r12 + 12]
+    lea rsi, [rel fatSectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; fat16WriteFile(rdi = path pointer, esi = path length, rdx = data pointer,
+; rcx = data length) -> rax = bytes written or -1 on error. Replaces an
+; existing 8.3 file or creates a new one in an existing parent directory,
+; truncating old clusters, allocating a fresh chain in every FAT copy and
+; zeroing the tail of the last sector.
+fat16WriteFile:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+    mov r15, rcx
+    cmp byte [rel fat16Ready], 1
+    jne .fail
+    test r13d, r13d
+    jz .fail
+    cmp r13d, 64
+    ja .fail
+    cmp r15, 1048576
+    ja .fail
+    sub rsp, 96
+    mov ebx, -1
+    xor ecx, ecx
+.scanSlash:
+    cmp ecx, r13d
+    jae .slashDone
+    cmp byte [r12 + rcx], '/'
+    jne .nextChar
+    mov ebx, ecx
+.nextChar:
+    inc ecx
+    jmp .scanSlash
+.slashDone:
+    mov eax, ebx
+    inc eax
+    mov [rsp + 24], rax
+    lea rax, [r12 + rax]
+    mov [rsp + 24], rax
+    mov eax, r13d
+    sub eax, ebx
+    dec eax
+    mov [rsp + 32], eax
+    test eax, eax
+    jz .failPop
+    mov dword [rsp + 36], 0
+    cmp ebx, -1
+    je .parentOk
+    test ebx, ebx
+    jz .failPop
+    mov rdi, r12
+    mov esi, ebx
+    lea rdx, [rsp]
+    call fat16Lookup
+    test eax, eax
+    jnz .failPop
+    test dword [rsp + 8], 0x10
+    jz .failPop
+    mov eax, [rsp]
+    cmp eax, 2
+    jb .failPop
+    mov [rsp + 36], eax
+.parentOk:
+    mov rdi, [rsp + 24]
+    mov esi, [rsp + 32]
+    lea rdx, [rel fatShortBuf]
+    call fat16ShortName
+    test eax, eax
+    jnz .failPop
+    mov dword [rel fatShortValid], 1
+    mov rax, [rsp + 24]
+    mov [rel fatCompPtr], rax
+    mov eax, [rsp + 32]
+    mov [rel fatCompLen], eax
+    mov edi, [rsp + 36]
+    lea rsi, [rsp]
+    call fat16FindEntry
+    test eax, eax
+    jz .existing
+    mov edi, [rsp + 36]
+    lea rsi, [rsp]
+    call fat16FindFreeSlot
+    test eax, eax
+    jnz .failPop
+    mov dword [rsp + 40], 1
+    jmp .slotReady
+.existing:
+    test dword [rsp + 8], 0x10
+    jnz .failPop
+    mov dword [rsp + 40], 0
+.slotReady:
+    cmp dword [rsp + 40], 0
+    jne .writeData
+    mov edi, [rsp]
+    call fat16FreeChain
+    test eax, eax
+    jnz .failPop
+.writeData:
+    mov dword [rsp + 48], 0
+    mov dword [rsp + 52], 0
+    mov [rsp + 56], r15
+    mov [rsp + 64], r14
+    test r15, r15
+    jz .entryWrite
+.allocLoop:
+    cmp qword [rsp + 56], 0
+    je .chainDone
+    call fat16AllocCluster
+    cmp eax, -1
+    je .writeFail
+    mov [rsp + 72], eax
+    cmp dword [rsp + 48], 0
+    jne .link
+    mov [rsp + 48], eax
+    jmp .linked
+.link:
+    mov edi, [rsp + 52]
+    mov esi, [rsp + 72]
+    call fat16FatSet
+    test eax, eax
+    jnz .writeFail
+.linked:
+    xor ebx, ebx
+.writeSectorLoop:
+    cmp ebx, [rel fatSpc]
+    jae .clusterWritten
+    mov eax, [rsp + 72]
+    sub eax, 2
+    mov ecx, [rel fatSpc]
+    imul eax, ecx
+    add eax, ebx
+    add eax, [rel fatDataLba]
+    mov [rsp + 76], eax
+    lea rdi, [rel fatSectorBuf]
+    xor eax, eax
+    mov ecx, 64
+    cld
+    rep stosq
+    mov rax, [rsp + 56]
+    test rax, rax
+    jz .sectorReady
+    mov rcx, 512
+    cmp rax, rcx
+    jbe .chunk
+    mov rax, rcx
+.chunk:
+    mov rdx, rax
+    mov rsi, [rsp + 64]
+    lea rdi, [rel fatSectorBuf]
+    mov rcx, rdx
+    rep movsb
+    add [rsp + 64], rdx
+    sub [rsp + 56], rdx
+.sectorReady:
+    mov edi, [rsp + 76]
+    lea rsi, [rel fatSectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .writeFail
+    inc ebx
+    jmp .writeSectorLoop
+.clusterWritten:
+    mov eax, [rsp + 72]
+    mov [rsp + 52], eax
+    jmp .allocLoop
+.chainDone:
+    mov edi, [rsp + 52]
+    mov esi, 0xFFFF
+    call fat16FatSet
+    test eax, eax
+    jnz .writeFail
+.entryWrite:
+    mov eax, [rsp + 48]
+    mov [rsp], eax
+    mov eax, r15d
+    mov [rsp + 4], eax
+    lea rdi, [rsp]
+    call fat16StoreEntry
+    test eax, eax
+    jnz .writeFail
+    mov rax, r15
+    add rsp, 96
+    jmp .out
+.writeFail:
+    mov edi, [rsp + 48]
+    call fat16FreeChain
+    mov dword [rsp], 0
+    mov dword [rsp + 4], 0
+    lea rdi, [rsp]
+    call fat16StoreEntry
+    mov rax, -1
+    add rsp, 96
+    jmp .out
+.failPop:
+    add rsp, 96
+.fail:
+    mov rax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat16DeleteFile(rdi = path pointer, esi = path length) -> eax = 0 ok,
+; -1 on error. Frees the cluster chain and marks the entry deleted. When
+; the entry is the last used slot in its sector, the slot is zeroed so
+; the end marker moves back.
+fat16DeleteFile:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    cmp byte [rel fat16Ready], 1
+    jne .fail
+    test r13d, r13d
+    jz .fail
+    cmp r13d, 64
+    ja .fail
+    sub rsp, 32
+    mov ebx, -1
+    xor ecx, ecx
+.scanSlash:
+    cmp ecx, r13d
+    jae .slashDone
+    cmp byte [r12 + rcx], '/'
+    jne .nextChar
+    mov ebx, ecx
+.nextChar:
+    inc ecx
+    jmp .scanSlash
+.slashDone:
+    mov eax, ebx
+    inc eax
+    lea r14, [r12 + rax]
+    mov r15d, r13d
+    sub r15d, eax
+    test r15d, r15d
+    jz .failPop
+    mov dword [rsp + 20], 0
+    cmp ebx, -1
+    je .parentOk
+    test ebx, ebx
+    jz .failPop
+    mov rdi, r12
+    mov esi, ebx
+    lea rdx, [rsp]
+    call fat16Lookup
+    test eax, eax
+    jnz .failPop
+    test dword [rsp + 8], 0x10
+    jz .failPop
+    mov eax, [rsp]
+    cmp eax, 2
+    jb .failPop
+    mov [rsp + 20], eax
+.parentOk:
+    mov rdi, r14
+    mov esi, r15d
+    lea rdx, [rel fatShortBuf]
+    call fat16ShortName
+    test eax, eax
+    jnz .failPop
+    mov dword [rel fatShortValid], 1
+    mov [rel fatCompPtr], r14
+    mov [rel fatCompLen], r15d
+    mov edi, [rsp + 20]
+    lea rsi, [rsp]
+    call fat16FindEntry
+    test eax, eax
+    jnz .failPop
+    test dword [rsp + 8], 0x10
+    jnz .failPop
+    mov edi, [rsp]
+    call fat16FreeChain
+    test eax, eax
+    jnz .failPop
+    mov edi, [rsp + 12]
+    lea rsi, [rel fatSectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .failPop
+    mov eax, [rsp + 16]
+    mov rdx, rax
+    add rdx, 32
+.zeroCheck:
+    cmp rdx, 512
+    jae .trim
+    lea rcx, [rel fatSectorBuf]
+    cmp byte [rcx + rdx], 0
+    jne .markDeleted
+    inc rdx
+    jmp .zeroCheck
+.trim:
+    lea rdi, [rel fatSectorBuf]
+    add rdi, rax
+    xor eax, eax
+    mov ecx, 32
+    cld
+    rep stosb
+    jmp .writeBack
+.markDeleted:
+    lea rcx, [rel fatSectorBuf]
+    mov byte [rcx + rax], 0xE5
+.writeBack:
+    mov edi, [rsp + 12]
+    lea rsi, [rel fatSectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .failPop
+    xor eax, eax
+    add rsp, 32
+    jmp .out
+.failPop:
+    add rsp, 32
+.fail:
+    mov eax, -1
 .out:
     pop r15
     pop r14

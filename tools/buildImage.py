@@ -170,7 +170,8 @@ def pack(args):
         + dirent("..", 0x10, efi_dir_cluster, 0) \
         + dirent("KERNEL.BIN", 0x20, kernel_cluster, len(kernel)) \
         + dirent_long("Long File Name.txt", b"LONGFI~1TXT", 0x20,
-                      long_cluster, len(long_data))
+                      long_cluster, len(long_data)) \
+        + dirent("TMP.TXT", 0x20, 0, 0)
 
     data = bytearray()
     data += pad_cluster(efi_dir)

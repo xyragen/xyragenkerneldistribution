@@ -34,7 +34,7 @@ Done: Kconfig style configuration tool with defconfig, menuconfig, olddefconfig,
 
 Done: per process capability model, with a capability mask in each process entry, inheritance on fork, a caps system call that can only drop bits, and the hwid system call passing the calling process mask to the privacy engine.
 
-Remaining: hardware access firewall, privacy gating of device binding, and query hooks in the SMBIOS, ACPI, CPUID and MSR paths.
+Done: device binding is privacy gated: pciBindDrivers takes a subject and capability mask and checks the PCI class before it binds any device, so a denied subject leaves every device unbound. Remaining: hardware access firewall and query hooks in the SMBIOS, ACPI, CPUID and MSR paths.
 
 ## Phase 7: userspace and system calls (core done)
 
@@ -54,9 +54,9 @@ Done: readdir and rename, at the kernel layer and as system calls, plus stat and
 
 Done: a PCI device registry of up to 64 functions with bus, slot, function, ids, class code, BAR0, IRQ line and driver id, a scan of all buses and the multifunction bit, class lookup and driver binding rules that bind the AHCI controller.
 
-Done: an AHCI write path with WRITE DMA (0xCA, LBA28) and FLUSH CACHE (0xE7), tested by rewriting sector 2048 with its own bytes, flushing, reading back and comparing. The FAT16 driver reads long file names from LFN entries with checksum validation, case-insensitive ASCII matching and 8.3 alias fallback, and the image contains a long name test file.
+Done: an AHCI write path with WRITE DMA (0xCA, LBA28) and FLUSH CACHE (0xE7), tested by rewriting sector 2048 with its own bytes, flushing, reading back and comparing. The FAT16 driver reads long file names from LFN entries with checksum validation, case-insensitive ASCII matching and 8.3 alias fallback, and the image contains a long name test file. FAT16 also has an 8.3 write path: fat16WriteFile creates or replaces a file, truncates the old chain, allocates clusters in every FAT copy, zero pads the last sector and writes the directory entry, and fat16DeleteFile frees the chain and removes the entry. The write test covers write, read back, shorten, truncate, create, delete and rejects, and restores the image contents.
 
-Remaining: mount points, a general virtual filesystem layer, privacy gated driver binding, NVMe, FAT16 write support, long file name creation and UTF-16 names, FAT32, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
+Remaining: mount points, a general virtual filesystem layer, NVMe, long file name creation and UTF-16 names, FAT32, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 

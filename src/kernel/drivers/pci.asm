@@ -345,13 +345,22 @@ pciRegistryScan:
     pop rbx
     ret
 
-; pciBindDrivers(): binds unbound devices that match a rule in pciBindRules.
-; Returns eax = number of devices bound by this call.
+; pciBindDrivers(edi = subject, esi = capability mask): binds unbound
+; devices that match a rule in pciBindRules when the privacy policy allows
+; the PCI class for the subject. Returns eax = number of devices bound by
+; this call; a denied subject binds nothing.
 pciBindDrivers:
     push rbx
     push r12
     push r13
     push r14
+    push r15
+    mov edx, esi
+    mov esi, edi
+    mov edi, PRIV_CLASS_PCI
+    call privacyCheck
+    test eax, eax
+    jz .denied
     xor r12d, r12d
     xor r13d, r13d
 .devLoop:
@@ -384,6 +393,11 @@ pciBindDrivers:
     jmp .devLoop
 .done:
     mov eax, r13d
+    jmp .out
+.denied:
+    xor eax, eax
+.out:
+    pop r15
     pop r14
     pop r13
     pop r12

@@ -5,14 +5,21 @@ e820 entries: 9
 cpu: AuthenticAMD QEMU TCG CPU version 2.5+
 [PASS] e820 map
 memory: usable 255 MiB, highest 0x0000010000000000
-pmm: 65503 pages, 316 used
-paging: 5 level, cr3 0x000000000013C000
+pmm: 65503 pages, 364 used
+paging: 5 level, cr3 0x000000000016C000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
 userspace: ring 3 ready
+pci: bus 0 devices: 6
+[PASS] ramfs files
+[PASS] ramfs directories
+[PASS] ramfs readdir and rename
+[PASS] ramfs stat
+[PASS] ramfs fd generation
 [PASS] cpu vendor
 [PASS] cpu features
+[PASS] cpu smep smap
 [PASS] rdtsc
 [PASS] e820 entry validity
 [PASS] e820 sorted
@@ -27,6 +34,7 @@ userspace: ring 3 ready
 [PASS] paging split large page
 [PASS] paging unmap missing
 [PASS] paging level
+[PASS] kernel w^x
 [PASS] heap alloc and free
 [PASS] heap split and reuse
 [PASS] heap coalesce
@@ -35,6 +43,8 @@ userspace: ring 3 ready
 [PASS] idt loaded
 [PASS] interrupt gate
 [PASS] timer ticks
+[PASS] apic timer
+[PASS] rtc clock
 [PASS] spinlock acquire release
 [PASS] irq save restore
 [PASS] sched rt priority order
@@ -42,12 +52,30 @@ userspace: ring 3 ready
 [PASS] sched normal fairness
 [PASS] sched sleep and wake
 [PASS] sched mutex inheritance
+[PASS] pci config read
+[PASS] pci privacy gate
+[PASS] pci device registry
+[PASS] ahci disk
+[PASS] fat16 volume
+[PASS] fat16 write and delete
 [PASS] privacy default deny
 [PASS] privacy rule priority
 [PASS] privacy rule table
 [PASS] privacy audit ring
 [PASS] user address space
 user: hello from ring 3
+user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 syscalls
-selftest: 39 passed, 0 failed
+[PASS] user memory copy
+[PASS] user address space destroy
+[PASS] user process table
+[PASS] user capabilities
+[PASS] process file inheritance
+[PASS] process groups
+[PASS] user pipes per process
+user: hello from ring 3
+user: exec ok
+user: ring 3 checks ok
+[PASS] user ring 3 preemption
+selftest: 62 passed, 0 failed
