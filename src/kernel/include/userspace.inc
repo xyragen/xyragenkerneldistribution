@@ -28,6 +28,7 @@
 %define SYS_UNLINK              20
 %define SYS_CAPS                21
 %define SYS_BRK                 22
+%define SYS_TIME                23
 %define SYS_READDIR             24
 %define SYS_RENAME              25
 

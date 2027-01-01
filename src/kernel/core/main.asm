@@ -44,6 +44,7 @@ extern vfsInit
 extern runFsTests
 extern runFsDirTests
 extern runFsListTests
+extern runRtcTests
 extern runPrivacyTests
 extern runUserTests
 extern testPass
@@ -267,6 +268,7 @@ kernelMain:
     call runPagingTests
     call runHeapTests
     call runInterruptTests
+    call runRtcTests
     call runSpinlockTests
     call runSchedulerTests
 %if CONFIG_PCI

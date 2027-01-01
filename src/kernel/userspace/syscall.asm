@@ -57,6 +57,7 @@ extern kmalloc
 extern kfree
 extern pagingLevel
 extern timerTicks
+extern rtcUnixTime
 
 section .rodata
 strForkChild: db "fork-child", 0
@@ -135,6 +136,8 @@ syscallDispatch:
     je .caps
     cmp rax, SYS_BRK
     je .brk
+    cmp rax, SYS_TIME
+    je .time
     cmp rax, SYS_READDIR
     je .readdir
     cmp rax, SYS_RENAME
@@ -1017,6 +1020,10 @@ syscallDispatch:
     jmp .ret
 .capsBad:
     mov rax, -1
+    jmp .ret
+
+.time:
+    call rtcUnixTime
     jmp .ret
 
 .ticks:

@@ -30,6 +30,16 @@ start:
     test rax, rax
     jz .failTicks
 
+    ; The wall clock returns a time between 2023 and 2100.
+    mov eax, SYS_TIME
+    int 0x80
+    mov rcx, 1700000000
+    cmp rax, rcx
+    jb .failTime
+    mov rcx, 4102444800
+    cmp rax, rcx
+    jae .failTime
+
     mov eax, SYS_HWID
     int 0x80
     cmp rax, -1
@@ -710,6 +720,9 @@ start:
     jmp .exit
 .failList:
     mov edi, 18
+    jmp .exit
+.failTime:
+    mov edi, 19
 .exit:
     mov eax, SYS_EXIT
     int 0x80
