@@ -17,6 +17,9 @@ global procGetCaps
 global procSetCaps
 global procDropCaps
 global procCopyFds
+global procGetPgid
+global procSetPgid
+global procCopyPgid
 
 extern userSpaceDestroy
 extern userTestStatus
@@ -106,6 +109,7 @@ procCreate:
     mov qword [rbx + PROC_CAPS], 0
     mov rcx, USER_HEAP_BASE
     mov [rbx + PROC_BREAK], rcx
+    mov [rbx + PROC_PGID], eax
     jmp .out
 .fail:
     mov eax, -1
@@ -210,6 +214,85 @@ procCopyFds:
     mov ecx, PROC_FD_COUNT
     cld
     rep movsq
+    xor eax, eax
+    jmp .out
+.bad:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; procGetPgid(rdi = pid) -> eax = process group id, or -1 bad pid.
+procGetPgid:
+    call procGet
+    test rax, rax
+    jz .bad
+    mov eax, [rax + PROC_PGID]
+    ret
+.bad:
+    mov eax, -1
+    ret
+
+; procSetPgid(rdi = pid, esi = group id) -> eax = 0 ok, -1 bad pid or
+; unknown group. A zero group id selects the process own pid. A group id
+; other than the process own pid must already be used by a live process.
+procSetPgid:
+    push rbx
+    push r12
+    mov r12d, esi
+    call procGet
+    test rax, rax
+    jz .bad
+    mov rbx, rax
+    test r12d, r12d
+    jnz .haveGroup
+    mov r12d, [rbx + PROC_PID]
+.haveGroup:
+    cmp r12d, [rbx + PROC_PID]
+    je .apply
+    lea rax, [rel processes]
+    mov ecx, MAX_PROCESSES
+.scan:
+    cmp dword [rax + PROC_STATE], PROC_STATE_FREE
+    je .next
+    cmp [rax + PROC_PGID], r12d
+    je .apply
+.next:
+    add rax, PROC_SIZE
+    dec ecx
+    jnz .scan
+    jmp .bad
+.apply:
+    mov [rbx + PROC_PGID], r12d
+    xor eax, eax
+    jmp .out
+.bad:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; procCopyPgid(rdi = parent pid, rsi = child pid) -> eax = 0 ok, -1 bad
+; pid. Copies the process group id of the parent into the child.
+procCopyPgid:
+    push rbx
+    push r12
+    push r13
+    mov r12d, edi
+    mov r13d, esi
+    call procGet
+    test rax, rax
+    jz .bad
+    mov rbx, rax
+    mov edi, r13d
+    call procGet
+    test rax, rax
+    jz .bad
+    mov ecx, [rbx + PROC_PGID]
+    mov [rax + PROC_PGID], ecx
     xor eax, eax
     jmp .out
 .bad:

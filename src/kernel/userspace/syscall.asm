@@ -43,6 +43,9 @@ extern procRemove
 extern procGet
 extern procDropCaps
 extern procCopyFds
+extern procGetPgid
+extern procSetPgid
+extern procCopyPgid
 extern vfsFind
 extern vfsCreate
 extern vfsMkdir
@@ -143,6 +146,10 @@ syscallDispatch:
     je .readdir
     cmp rax, SYS_RENAME
     je .rename
+    cmp rax, SYS_SETPGID
+    je .setpgid
+    cmp rax, SYS_GETPGID
+    je .getpgid
     mov rax, -1
     jmp .ret
 
@@ -395,8 +402,11 @@ syscallDispatch:
     mov rcx, [rbx + PROC_BREAK]
     mov [rax + PROC_BREAK], rcx
     mov rdi, [rbx + PROC_PID]
-    mov esi, [rax + PROC_PID]
+    mov esi, r15d
     call procCopyFds
+    mov rdi, [rbx + PROC_PID]
+    mov esi, r15d
+    call procCopyPgid
 .forkNoCaps:
     lea rdi, [rel strForkChild]
     lea rsi, [rel userForkEntry]
@@ -1023,6 +1033,44 @@ syscallDispatch:
     call procDropCaps
     jmp .ret
 .capsBad:
+    mov rax, -1
+    jmp .ret
+
+; setpgid(rdi = pid, rsi = group id): a process can only change its own
+; process group. A pid of 0 means the caller.
+.setpgid:
+    mov rax, [rel currentThread]
+    mov edx, [rax + THREAD_PROC]
+    test edx, edx
+    jz .pgBad
+    mov rdi, [r12 + REGS_RDI]
+    test rdi, rdi
+    jnz .setpgCheck
+    mov edi, edx
+.setpgCheck:
+    cmp edi, edx
+    jne .pgBad
+    mov esi, [r12 + REGS_RSI]
+    call procSetPgid
+    movsxd rax, eax
+    jmp .ret
+
+; getpgid(rdi = pid): returns the process group id of pid, or of the caller
+; when pid is 0.
+.getpgid:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .pgBad
+    mov rsi, [r12 + REGS_RDI]
+    test rsi, rsi
+    jz .getpgOwn
+    mov edi, esi
+.getpgOwn:
+    call procGetPgid
+    movsxd rax, eax
+    jmp .ret
+.pgBad:
     mov rax, -1
     jmp .ret
 

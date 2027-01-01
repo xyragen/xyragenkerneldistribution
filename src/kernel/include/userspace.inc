@@ -31,6 +31,8 @@
 %define SYS_TIME                23
 %define SYS_READDIR             24
 %define SYS_RENAME              25
+%define SYS_SETPGID             26
+%define SYS_GETPGID             27
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000
@@ -56,7 +58,8 @@
 %define PROC_FD_SIZE            8
 %define PROC_CAPS               96
 %define PROC_BREAK              104
-%define PROC_SIZE               112
+%define PROC_PGID               112
+%define PROC_SIZE               120
 
 %define PROC_STATE_FREE         0
 %define PROC_STATE_ALIVE        1

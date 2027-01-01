@@ -68,9 +68,10 @@ user: ring 3 checks ok
 [PASS] user process table
 [PASS] user capabilities
 [PASS] process file inheritance
+[PASS] process groups
 [PASS] user pipes per process
 user: hello from ring 3
 user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
-selftest: 55 passed, 0 failed
+selftest: 56 passed, 0 failed

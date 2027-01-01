@@ -33,6 +33,9 @@ extern procGetCaps
 extern procSetCaps
 extern procDropCaps
 extern procCopyFds
+extern procGetPgid
+extern procSetPgid
+extern procCopyPgid
 extern procGet
 extern procRemove
 extern procInit
@@ -56,6 +59,7 @@ tDestroy: db "user address space destroy", 0
 tProc: db "user process table", 0
 tCaps: db "user capabilities", 0
 tInherit: db "process file inheritance", 0
+tGroups: db "process groups", 0
 tPipe: db "user pipes per process", 0
 tPreempt: db "user ring 3 preemption", 0
 pipeData: db "abc"
@@ -66,6 +70,7 @@ rDestroy: db "user pages or tables were not released", 0
 rProc: db "process create, exit or wait failed", 0
 rCaps: db "process capability mask, privacy check or drop failed", 0
 rInherit: db "fork did not copy the open file table or shared offsets", 0
+rGroups: db "process group default, join, reject, copy or bad pid failed", 0
 rPipe: db "pipe owner check, close on exit or owner close failed", 0
 rPreempt: db "ring 3 loop was not preempted by a ready rt thread", 0
 thrNamePreempt: db "preempt", 0
@@ -390,10 +395,117 @@ runUserTests:
     call procRemove
     lea rdi, [rel tInherit]
     call testPass
-    jmp .pipeTest
+    jmp .groupsTest
 .inheritFail:
     lea rdi, [rel tInherit]
     lea rsi, [rel rInherit]
+    call testFail
+
+.groupsTest:
+    call procInit
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, 99
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .groupsFail
+    mov r12d, eax
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, 99
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .groupsFail
+    mov r13d, eax
+    mov edi, r12d
+    call procGetPgid
+    cmp eax, r12d
+    jne .groupsFail
+    mov edi, r13d
+    call procGetPgid
+    cmp eax, r13d
+    jne .groupsFail
+    mov edi, r13d
+    mov esi, r12d
+    call procSetPgid
+    test eax, eax
+    jnz .groupsFail
+    mov edi, r13d
+    call procGetPgid
+    cmp eax, r12d
+    jne .groupsFail
+    mov edi, r12d
+    call procGetPgid
+    cmp eax, r12d
+    jne .groupsFail
+    mov edi, r13d
+    mov esi, 0x7777
+    call procSetPgid
+    cmp eax, -1
+    jne .groupsFail
+    mov edi, r13d
+    call procGetPgid
+    cmp eax, r12d
+    jne .groupsFail
+    mov edi, r13d
+    xor esi, esi
+    call procSetPgid
+    test eax, eax
+    jnz .groupsFail
+    mov edi, r13d
+    call procGetPgid
+    cmp eax, r13d
+    jne .groupsFail
+    mov edi, 0x12345
+    call procGetPgid
+    cmp eax, -1
+    jne .groupsFail
+    mov edi, 0x12345
+    xor esi, esi
+    call procSetPgid
+    cmp eax, -1
+    jne .groupsFail
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, 99
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .groupsFail
+    mov r14d, eax
+    mov edi, r12d
+    mov esi, r14d
+    call procCopyPgid
+    test eax, eax
+    jnz .groupsFail
+    mov edi, r14d
+    call procGetPgid
+    cmp eax, r12d
+    jne .groupsFail
+    mov edi, 0x12345
+    mov esi, r14d
+    call procCopyPgid
+    cmp eax, -1
+    jne .groupsFail
+    mov edi, r12d
+    mov esi, 0x12345
+    call procCopyPgid
+    cmp eax, -1
+    jne .groupsFail
+    mov edi, r12d
+    call procRemove
+    mov edi, r13d
+    call procRemove
+    mov edi, r14d
+    call procRemove
+    lea rdi, [rel tGroups]
+    call testPass
+    jmp .pipeTest
+.groupsFail:
+    lea rdi, [rel tGroups]
+    lea rsi, [rel rGroups]
     call testFail
 
 .pipeTest:

@@ -615,6 +615,51 @@ start:
     mov eax, SYS_CLOSE
     int 0x80
 
+    ; Process groups: a fork child inherits the parent group id.
+    mov eax, SYS_GETPID
+    int 0x80
+    mov r15, rax
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failGroups
+    jnz .groupsParent
+    xor edi, edi
+    mov eax, SYS_GETPGID
+    int 0x80
+    cmp rax, r15
+    jne .groupsChildBad
+    xor edi, edi
+    mov rsi, 0x7777
+    mov eax, SYS_SETPGID
+    int 0x80
+    cmp rax, -1
+    jne .groupsChildBad
+    xor edi, edi
+    mov eax, SYS_EXIT
+    int 0x80
+.groupsChildBad:
+    mov edi, 44
+    mov eax, SYS_EXIT
+    int 0x80
+.groupsParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    test rax, rax
+    jnz .failGroups
+    mov rdi, r15
+    mov eax, SYS_GETPGID
+    int 0x80
+    cmp rax, r15
+    jne .failGroups
+    xor edi, edi
+    xor esi, esi
+    mov eax, SYS_SETPGID
+    int 0x80
+    test rax, rax
+    jnz .failGroups
+
     ; exec: a missing file fails and leaves the process alive.
     lea rdi, [rel badExecName]
     mov esi, badExecNameEnd - badExecName
@@ -779,6 +824,9 @@ start:
     jmp .exit
 .failInherit:
     mov edi, 20
+    jmp .exit
+.failGroups:
+    mov edi, 21
 .exit:
     mov eax, SYS_EXIT
     int 0x80
