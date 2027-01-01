@@ -562,6 +562,59 @@ start:
     mov eax, SYS_UNLINK
     int 0x80
 
+    ; A forked child inherits open file descriptors with a private offset.
+    lea rdi, [rel fileName]
+    mov esi, fileNameEnd - fileName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failInherit
+    mov r15, rax
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failInherit
+    jnz .inheritParent
+    mov rdi, r15
+    lea rsi, [rel inheritBuf]
+    mov edx, 4
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 4
+    jne .inheritChildBad
+    cmp byte [rel inheritBuf], 'h'
+    jne .inheritChildBad
+    cmp byte [rel inheritBuf + 3], 'l'
+    jne .inheritChildBad
+    mov edi, 42
+    mov eax, SYS_EXIT
+    int 0x80
+.inheritChildBad:
+    mov edi, 43
+    mov eax, SYS_EXIT
+    int 0x80
+.inheritParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 42
+    jne .failInherit
+    mov rdi, r15
+    lea rsi, [rel inheritBuf]
+    mov edx, 4
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 4
+    jne .failInherit
+    cmp byte [rel inheritBuf], 'h'
+    jne .failInherit
+    cmp byte [rel inheritBuf + 3], 'l'
+    jne .failInherit
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+
     ; exec: a missing file fails and leaves the process alive.
     lea rdi, [rel badExecName]
     mov esi, badExecNameEnd - badExecName
@@ -723,6 +776,9 @@ start:
     jmp .exit
 .failTime:
     mov edi, 19
+    jmp .exit
+.failInherit:
+    mov edi, 20
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -771,3 +827,4 @@ alignb 8
 pipeBuf: resb 32
 fileBuf: resb 32
 listBuf: resb 8
+inheritBuf: resb 8

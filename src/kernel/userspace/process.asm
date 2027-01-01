@@ -16,6 +16,7 @@ global procRemove
 global procGetCaps
 global procSetCaps
 global procDropCaps
+global procCopyFds
 
 extern userSpaceDestroy
 extern userTestStatus
@@ -181,6 +182,37 @@ procWait:
     call threadSleep
     jmp .retry
 .fail:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; procCopyFds(rdi = parent pid, rsi = child pid) -> eax = 0 ok, -1 bad
+; pid. Copies the open file table of the parent into the child.
+procCopyFds:
+    push rbx
+    push r12
+    push r13
+    mov r12d, edi
+    mov r13d, esi
+    call procGet
+    test rax, rax
+    jz .bad
+    mov rbx, rax
+    mov edi, r13d
+    call procGet
+    test rax, rax
+    jz .bad
+    lea rsi, [rbx + PROC_FDS]
+    lea rdi, [rax + PROC_FDS]
+    mov ecx, PROC_FD_COUNT
+    cld
+    rep movsq
+    xor eax, eax
+    jmp .out
+.bad:
     mov eax, -1
 .out:
     pop r13

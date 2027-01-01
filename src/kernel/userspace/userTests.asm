@@ -32,6 +32,10 @@ extern procWait
 extern procGetCaps
 extern procSetCaps
 extern procDropCaps
+extern procCopyFds
+extern procGet
+extern procRemove
+extern procInit
 extern privacyCheck
 extern pipeInit
 extern pipeCreate
@@ -51,6 +55,7 @@ tCopy: db "user memory copy", 0
 tDestroy: db "user address space destroy", 0
 tProc: db "user process table", 0
 tCaps: db "user capabilities", 0
+tInherit: db "process file inheritance", 0
 tPipe: db "user pipes per process", 0
 tPreempt: db "user ring 3 preemption", 0
 pipeData: db "abc"
@@ -60,6 +65,7 @@ rCopy: db "copy helper failed or accepted bad memory", 0
 rDestroy: db "user pages or tables were not released", 0
 rProc: db "process create, exit or wait failed", 0
 rCaps: db "process capability mask, privacy check or drop failed", 0
+rInherit: db "fork did not copy the open file table or shared offsets", 0
 rPipe: db "pipe owner check, close on exit or owner close failed", 0
 rPreempt: db "ring 3 loop was not preempted by a ready rt thread", 0
 thrNamePreempt: db "preempt", 0
@@ -314,10 +320,80 @@ runUserTests:
     jne .capsFail
     lea rdi, [rel tCaps]
     call testPass
-    jmp .pipeTest
+    jmp .inheritTest
 .capsFail:
     lea rdi, [rel tCaps]
     lea rsi, [rel rCaps]
+    call testFail
+
+.inheritTest:
+    call procInit
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, 99
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .inheritFail
+    mov r12d, eax
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, r12d
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .inheritFail
+    mov r13d, eax
+    mov edi, r12d
+    call procGet
+    test rax, rax
+    jz .inheritFail
+    mov rbx, rax
+    mov dword [rbx + PROC_FDS], 3
+    mov dword [rbx + PROC_FDS + 4], 7
+    mov dword [rbx + PROC_FDS + 5 * PROC_FD_SIZE], 2
+    mov dword [rbx + PROC_FDS + 5 * PROC_FD_SIZE + 4], 9
+    mov edi, r12d
+    mov esi, r13d
+    call procCopyFds
+    test eax, eax
+    jnz .inheritFail
+    mov edi, r13d
+    call procGet
+    test rax, rax
+    jz .inheritFail
+    mov rcx, rax
+    cmp dword [rcx + PROC_FDS], 3
+    jne .inheritFail
+    cmp dword [rcx + PROC_FDS + 4], 7
+    jne .inheritFail
+    cmp dword [rcx + PROC_FDS + 5 * PROC_FD_SIZE], 2
+    jne .inheritFail
+    cmp dword [rcx + PROC_FDS + 5 * PROC_FD_SIZE + 4], 9
+    jne .inheritFail
+    mov dword [rbx + PROC_FDS + 4], 99
+    cmp dword [rcx + PROC_FDS + 4], 7
+    jne .inheritFail
+    mov edi, 0x12345
+    mov esi, r13d
+    call procCopyFds
+    cmp eax, -1
+    jne .inheritFail
+    mov edi, r12d
+    mov esi, 0x12345
+    call procCopyFds
+    cmp eax, -1
+    jne .inheritFail
+    mov edi, r12d
+    call procRemove
+    mov edi, r13d
+    call procRemove
+    lea rdi, [rel tInherit]
+    call testPass
+    jmp .pipeTest
+.inheritFail:
+    lea rdi, [rel tInherit]
+    lea rsi, [rel rInherit]
     call testFail
 
 .pipeTest:

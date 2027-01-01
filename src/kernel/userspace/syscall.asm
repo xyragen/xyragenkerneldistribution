@@ -42,6 +42,7 @@ extern procWait
 extern procRemove
 extern procGet
 extern procDropCaps
+extern procCopyFds
 extern vfsFind
 extern vfsCreate
 extern vfsMkdir
@@ -393,6 +394,9 @@ syscallDispatch:
     mov [rax + PROC_CAPS], rcx
     mov rcx, [rbx + PROC_BREAK]
     mov [rax + PROC_BREAK], rcx
+    mov rdi, [rbx + PROC_PID]
+    mov esi, [rax + PROC_PID]
+    call procCopyFds
 .forkNoCaps:
     lea rdi, [rel strForkChild]
     lea rsi, [rel userForkEntry]
