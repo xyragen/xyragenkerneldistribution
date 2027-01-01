@@ -64,6 +64,12 @@ Done: a virtual filesystem layer with an ops table dispatch and mount points: fo
 
 Remaining: drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
 
+## POSIX compatibility (in progress)
+
+Done: POSIX error numbers in src/kernel/include/errno.inc and negative error returns from system calls: unknown calls return -ENOSYS, bad user pointers return -EFAULT, bad descriptors return -EBADF, and file, process, pipe and memory calls return specific error numbers such as ENOENT, EEXIST, EISDIR, ENOTEMPTY, EINVAL, EPERM, ECHILD, EAGAIN, ENOMEM, EMFILE, ENFILE, ENAMETOOLONG, ENOEXEC and E2BIG. The ring 3 demo checks these returns.
+
+Remaining: standard file descriptors 0, 1 and 2, unified pipe descriptors, wait status encoding, argv and envp on execve, signals, file permissions and ownership, chdir and getcwd, a C library ABI and a POSIX conformance test suite.
+
 ## Phase 9: networking (planned)
 
 Ethernet, ARP, IPv4, IPv6, ICMP, UDP, TCP, DHCP, DNS, packet filter and multiqueue receive path.
