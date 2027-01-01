@@ -50,6 +50,7 @@
 %define SYS_SETUID              42
 %define SYS_SETGID              43
 %define SYS_KILL                44
+%define SYS_EXECVE              45
 
 %define SIGKILL                 9
 %define SIGTERM                 15
