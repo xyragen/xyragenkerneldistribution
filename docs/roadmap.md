@@ -58,7 +58,9 @@ Done: an AHCI write path with WRITE DMA (0xCA, LBA28) and FLUSH CACHE (0xE7), te
 
 Done: a FAT32 driver on partition 1: FAT32 BPB validation, 28 bit cluster chains, 32 bit directory entries, long file name lookup with UTF-8 to UTF-16 matching, checksum and 8.3 alias fallback, subdirectory lookup and reads up to the byte limit. FAT32 has a write path: fat32WriteFile replaces or creates files, frees old chains, allocates clusters in every FAT copy, zeroes the tail sector and handles LFN creation from UTF-8 with generated aliases and a suffix retry, and rejects invalid UTF-8. fat32DeleteFile frees the chain and removes the matching LFN run. Directories grow by a zeroed cluster when full and shrink again when empty trailing clusters remain. The image has a FAT32 partition with a short name file, a two cluster long name file, a subdirectory file, a zero size TMP.TXT and a non-ASCII UTF-16 long name file. The tests cover mount, non-ASCII name reads, a cluster boundary read, rejects, write, read back, shorten, truncate, create, delete, long name aliases, a four byte UTF-8 name, directory growth and shrink, and image restore.
 
-Remaining: mount points, a general virtual filesystem layer, NVMe, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
+Done: a virtual filesystem layer with an ops table dispatch and mount points: four mount slots with longest prefix routing on component boundaries, a fresh ramfs instance per mount, mount validation on an existing empty directory, nested mounts, unmount that rejects a mount with a mount below it, exact mount path stat as a directory and readdir of the mounted root, cross mount rename reject, composite node ids that carry the mount slot and packed descriptors that add the mount slot beside the raw id and generation, with tests under BIOS and UEFI.
+
+Remaining: NVMe, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 
