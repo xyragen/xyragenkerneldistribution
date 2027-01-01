@@ -133,6 +133,7 @@ procCreate:
     mov dword [rbx + PROC_UID], 0
     mov dword [rbx + PROC_GID], 0
     mov dword [rbx + PROC_UMASK], 0x12
+    mov dword [rbx + PROC_PENDING], 0
     jmp .out
 .fail:
     mov eax, -1
