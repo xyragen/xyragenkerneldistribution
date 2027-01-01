@@ -5,8 +5,8 @@ e820 entries: 9
 cpu: AuthenticAMD QEMU TCG CPU version 2.5+
 [PASS] e820 map
 memory: usable 255 MiB, highest 0x0000010000000000
-pmm: 65503 pages, 360 used
-paging: 5 level, cr3 0x0000000000168000
+pmm: 65503 pages, 369 used
+paging: 5 level, cr3 0x0000000000171000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
@@ -16,6 +16,7 @@ pci: bus 0 devices: 6
 [PASS] ramfs directories
 [PASS] ramfs readdir and rename
 [PASS] ramfs stat
+[PASS] ramfs fd generation
 [PASS] cpu vendor
 [PASS] cpu features
 [PASS] cpu smep smap
@@ -53,8 +54,12 @@ pci: bus 0 devices: 6
 [PASS] sched mutex inheritance
 [PASS] pci config read
 [PASS] pci privacy gate
+[PASS] pci device registry
 [PASS] ahci disk
 [PASS] fat16 volume
+[PASS] fat16 write and delete
+[PASS] fat32 volume
+[PASS] fat32 write and delete
 [PASS] privacy default deny
 [PASS] privacy rule priority
 [PASS] privacy rule table
@@ -75,4 +80,4 @@ user: hello from ring 3
 user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
-selftest: 59 passed, 0 failed
+selftest: 64 passed, 0 failed

@@ -1,19 +1,24 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; Read only FAT32 driver on top of the AHCI block driver. fat32Init reads
+; FAT32 driver on top of the AHCI block driver. fat32Init reads
 ; partition entry 1 of the MBR, checks the FAT32 boot sector and BPB and
 ; records the FAT, data, cluster and root cluster values. Paths are slash
 ; separated components such as "SUB/INNER.TXT". A component matches an 8.3
 ; name or a long file name collected from the preceding LFN entries,
-; without ASCII case. Reads follow 28 bit FAT entries and 32 bit directory
-; entries through a single sector buffer.
+; without ASCII case. Reads, writes and deletes follow 28 bit FAT entries
+; and 32 bit directory entries through a single sector buffer. Writes
+; support 8.3 replacement and ASCII long name creation with checksummed
+; LFN entries, generated 8.3 aliases and directory growth.
 
 global fat32Init
 global fat32ReadFile
+global fat32WriteFile
+global fat32DeleteFile
 global fat32Ready
 
 extern ahciReadSector
+extern ahciWriteSector
 extern ahciSectorCount
 extern ahciReady
 
@@ -21,7 +26,9 @@ section .bss
 alignb 8
 fat32SectorBuf: resb 512
 fat32ShortBuf: resb 16
-fat32EntryOut: resb 16
+fat32EntryOut: resb 32
+fat32EntryBuf: resb 32
+fat32ScanLba: resd 1
 fat32CompPtr: resq 1
 fat32CompLen: resd 1
 fat32ShortValid: resd 1
@@ -246,6 +253,14 @@ fat32ScanSector:
     mov [r12 + 4], eax
     movzx eax, byte [rbx + 11]
     mov [r12 + 8], eax
+    mov eax, [rel fat32ScanLba]
+    mov [r12 + 12], eax
+    mov rax, rbx
+    lea rcx, [rel fat32SectorBuf]
+    sub rax, rcx
+    mov [r12 + 16], eax
+    movzx eax, byte [rbx]
+    mov [r12 + 20], eax
     call fat32ResetLfn
     xor eax, eax
     jmp .out
@@ -368,6 +383,7 @@ fat32FindEntry:
     imul eax, ecx
     add eax, r15d
     add eax, [rel fat32DataLba]
+    mov [rel fat32ScanLba], eax
     mov edi, eax
     lea rsi, [rel fat32SectorBuf]
     call ahciReadSector
@@ -475,6 +491,12 @@ fat32Lookup:
     mov [r14 + 4], eax
     mov eax, [rel fat32EntryOut + 8]
     mov [r14 + 8], eax
+    mov eax, [rel fat32EntryOut + 12]
+    mov [r14 + 12], eax
+    mov eax, [rel fat32EntryOut + 16]
+    mov [r14 + 16], eax
+    mov eax, [rel fat32EntryOut + 20]
+    mov [r14 + 20], eax
     xor eax, eax
     jmp .out
 .fail:
@@ -604,7 +626,7 @@ fat32ReadFile:
     mov r15, rcx
     cmp byte [rel fat32Ready], 1
     jne .fail
-    sub rsp, 16
+    sub rsp, 32
     lea rdx, [rsp]
     call fat32Lookup
     test eax, eax
@@ -672,16 +694,1426 @@ fat32ReadFile:
     jmp .readCluster
 .success:
     mov rax, r13
-    add rsp, 16
+    add rsp, 32
     jmp .out
 .success0:
     xor eax, eax
-    add rsp, 16
+    add rsp, 32
     jmp .out
 .failPop:
-    add rsp, 16
+    add rsp, 32
 .fail:
     mov rax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32FatSet(edi = cluster, esi = value) -> eax = 0 ok, -1 on error.
+; Writes the 28 bit entry to every FAT copy and keeps the top four bits.
+fat32FatSet:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12d, edi
+    mov r13d, esi
+    xor r14d, r14d
+.copyLoop:
+    cmp r14d, [rel fat32NumFats]
+    jae .ok
+    mov eax, r12d
+    shl eax, 2
+    mov ebx, eax
+    shr eax, 9
+    mov ecx, [rel fat32FatSize]
+    imul ecx, r14d
+    add eax, ecx
+    add eax, [rel fat32FatLba]
+    mov r15d, eax
+    mov edi, eax
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    and ebx, 511
+    lea rcx, [rel fat32SectorBuf]
+    mov eax, [rcx + rbx]
+    and eax, 0xF0000000
+    mov edx, r13d
+    and edx, 0x0FFFFFFF
+    or eax, edx
+    mov [rcx + rbx], eax
+    mov edi, r15d
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    inc r14d
+    jmp .copyLoop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32AllocCluster() -> eax = new cluster marked end of chain, or -1 when
+; no free cluster exists or a FAT read or write fails.
+fat32AllocCluster:
+    push r12
+    mov r12d, 2
+.loop:
+    mov eax, [rel fat32ClusterCount]
+    add eax, 2
+    cmp r12d, eax
+    jae .none
+    mov edi, r12d
+    call fat32FatNext
+    cmp eax, -1
+    je .none
+    test eax, eax
+    jnz .next
+    mov edi, r12d
+    mov esi, 0x0FFFFFFF
+    call fat32FatSet
+    test eax, eax
+    jnz .none
+    mov eax, r12d
+    jmp .out
+.next:
+    inc r12d
+    jmp .loop
+.none:
+    mov eax, -1
+.out:
+    pop r12
+    ret
+
+; fat32FreeChain(edi = first cluster) -> eax = 0 ok, -1 on error. Clears
+; every FAT entry in the chain and zeroes the data sectors of each cluster.
+fat32FreeChain:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12d, edi
+.loop:
+    cmp r12d, 2
+    jb .ok
+    cmp r12d, 0x0FFFFFF8
+    jae .ok
+    mov edi, r12d
+    call fat32FatNext
+    cmp eax, -1
+    je .fail
+    mov r13d, eax
+    xor ebx, ebx
+.secLoop:
+    cmp ebx, [rel fat32Spc]
+    jae .entries
+    mov eax, r12d
+    sub eax, 2
+    mov ecx, [rel fat32Spc]
+    imul eax, ecx
+    add eax, ebx
+    add eax, [rel fat32DataLba]
+    mov r14d, eax
+    lea rdi, [rel fat32SectorBuf]
+    xor eax, eax
+    mov ecx, 64
+    cld
+    rep stosq
+    mov edi, r14d
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    inc ebx
+    jmp .secLoop
+.entries:
+    mov edi, r12d
+    xor esi, esi
+    call fat32FatSet
+    test eax, eax
+    jnz .fail
+    mov eax, r13d
+    cmp eax, 0x0FFFFFF8
+    jae .ok
+    cmp eax, 2
+    jb .ok
+    mov r12d, eax
+    jmp .loop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32ScanFreeRun(edi = sector lba, esi = entries needed, rdx = out record)
+; -> eax = 0 when a run of free slots exists in the sector, 1 otherwise,
+; -1 on read error. A slot is free when its first byte is 0x00 or 0xE5.
+fat32ScanFreeRun:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdx
+    mov r12d, esi
+    mov r13d, edi
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .bad
+    xor ecx, ecx
+.slotLoop:
+    mov eax, 16
+    sub eax, r12d
+    cmp ecx, eax
+    ja .none
+    mov r9d, ecx
+    mov r10d, r12d
+.checkLoop:
+    mov eax, r9d
+    shl eax, 5
+    lea rdi, [rel fat32SectorBuf]
+    add rdi, rax
+    movzx eax, byte [rdi]
+    test eax, eax
+    jz .freeOne
+    cmp eax, 0xE5
+    jne .nextSlot
+.freeOne:
+    inc r9d
+    dec r10d
+    jnz .checkLoop
+    mov [rbx + 12], r13d
+    mov eax, ecx
+    shl eax, 5
+    mov [rbx + 16], eax
+    xor eax, eax
+    jmp .out
+.nextSlot:
+    inc ecx
+    jmp .slotLoop
+.none:
+    mov eax, 1
+    jmp .out
+.bad:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32FindFreeRun(edi = directory cluster, esi = entries needed, rdx = out
+; record) -> eax = 0 found, -1 full or read error. Scans the directory
+; cluster chain and grows it by one zeroed cluster when no run is free.
+fat32FindFreeRun:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r13d, esi
+    mov r14, rdx
+    cmp r13d, 16
+    ja .fail
+    cmp edi, 2
+    jb .fail
+    mov ebx, edi
+    mov r15d, edi
+.clusterLoop:
+    cmp ebx, 2
+    jb .fail
+    cmp ebx, 0x0FFFFFF8
+    jae .fail
+    xor r12d, r12d
+.sectorLoop:
+    cmp r12d, [rel fat32Spc]
+    jae .nextCluster
+    mov eax, ebx
+    sub eax, 2
+    mov ecx, [rel fat32Spc]
+    imul eax, ecx
+    add eax, r12d
+    add eax, [rel fat32DataLba]
+    mov edi, eax
+    mov esi, r13d
+    mov rdx, r14
+    call fat32ScanFreeRun
+    test eax, eax
+    jz .ok
+    js .fail
+    inc r12d
+    jmp .sectorLoop
+.nextCluster:
+    mov r15d, ebx
+    mov edi, ebx
+    call fat32FatNext
+    cmp eax, -1
+    je .fail
+    cmp eax, 0x0FFFFFF8
+    jae .grow
+    cmp eax, 2
+    jb .grow
+    mov ebx, eax
+    jmp .clusterLoop
+.grow:
+    call fat32AllocCluster
+    cmp eax, -1
+    je .fail
+    mov ebp, eax
+    mov edi, r15d
+    mov esi, ebp
+    call fat32FatSet
+    test eax, eax
+    jnz .fail
+    xor ebx, ebx
+.zeroSector:
+    cmp ebx, [rel fat32Spc]
+    jae .grown
+    lea rdi, [rel fat32SectorBuf]
+    xor eax, eax
+    mov ecx, 64
+    cld
+    rep stosq
+    mov eax, ebp
+    sub eax, 2
+    mov ecx, [rel fat32Spc]
+    imul eax, ecx
+    add eax, ebx
+    add eax, [rel fat32DataLba]
+    mov edi, eax
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    inc ebx
+    jmp .zeroSector
+.grown:
+    mov eax, ebp
+    sub eax, 2
+    mov ecx, [rel fat32Spc]
+    imul eax, ecx
+    add eax, [rel fat32DataLba]
+    mov [r14 + 12], eax
+    mov dword [r14 + 16], 0
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; fat32ShortChar(edi = character code) -> eax = 1 when the code is valid in
+; a plain 8.3 name, 0 otherwise. Letters must already be uppercase.
+fat32ShortChar:
+    cmp edi, 'A'
+    jb .digit
+    cmp edi, 'Z'
+    jbe .yes
+.digit:
+    cmp edi, '0'
+    jb .sym
+    cmp edi, '9'
+    jbe .yes
+.sym:
+    cmp edi, '!'
+    je .yes
+    cmp edi, '#'
+    je .yes
+    cmp edi, '$'
+    je .yes
+    cmp edi, '%'
+    je .yes
+    cmp edi, '&'
+    je .yes
+    cmp edi, 0x27
+    je .yes
+    cmp edi, '('
+    je .yes
+    cmp edi, ')'
+    je .yes
+    cmp edi, '-'
+    je .yes
+    cmp edi, '@'
+    je .yes
+    cmp edi, '^'
+    je .yes
+    cmp edi, '_'
+    je .yes
+    cmp edi, '`'
+    je .yes
+    cmp edi, '{'
+    je .yes
+    cmp edi, '}'
+    je .yes
+    cmp edi, '~'
+    je .yes
+    xor eax, eax
+    ret
+.yes:
+    mov eax, 1
+    ret
+
+; fat32UpperEax(): uppercases the ASCII letter in eax when it is lowercase.
+fat32UpperEax:
+    cmp eax, 'a'
+    jb .done
+    cmp eax, 'z'
+    ja .done
+    sub eax, 32
+.done:
+    ret
+
+; fat32LeafNeedsLfn(rdi = leaf pointer, esi = length) -> eax = 1 when the
+; leaf needs a long file name entry, 0 when it is a plain uppercase 8.3
+; name.
+fat32LeafNeedsLfn:
+    push r11
+    mov r11, rdi
+    test esi, esi
+    jz .need
+    xor ecx, ecx
+    xor r8d, r8d
+    xor r9d, r9d
+    xor r10d, r10d
+.loop:
+    cmp ecx, esi
+    jae .done
+    movzx eax, byte [r11 + rcx]
+    cmp al, '.'
+    je .dot
+    cmp al, 'a'
+    jb .noLower
+    cmp al, 'z'
+    jbe .need
+.noLower:
+    call fat32UpperEax
+    mov edi, eax
+    call fat32ShortChar
+    test eax, eax
+    jz .need
+    test r10d, r10d
+    jnz .extCount
+    inc r8d
+    cmp r8d, 8
+    ja .need
+    inc ecx
+    jmp .loop
+.extCount:
+    inc r9d
+    cmp r9d, 3
+    ja .need
+    inc ecx
+    jmp .loop
+.dot:
+    test r10d, r10d
+    jnz .need
+    mov r10d, 1
+    inc ecx
+    jmp .loop
+.done:
+    test r8d, r8d
+    jz .need
+    test r10d, r10d
+    jz .plain
+    test r9d, r9d
+    jz .need
+.plain:
+    xor eax, eax
+    pop r11
+    ret
+.need:
+    mov eax, 1
+    pop r11
+    ret
+
+; fat32AliasName(rdi = leaf pointer, esi = length, rdx = 11 byte out,
+; ecx = suffix number 1 to 9) -> eax = 0. Builds a generated 8.3 alias
+; such as LONGWR~1.TXT from the leaf name, dropping characters that are
+; not valid in a short name and taking up to 6 base and 3 extension
+; characters.
+fat32AliasName:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r11, rdi
+    mov r12d, esi
+    mov r13, rdx
+    mov r14d, ecx
+    mov rdi, r13
+    mov al, ' '
+    mov ecx, 11
+    cld
+    rep stosb
+    mov r15d, -1
+    xor ecx, ecx
+.dotScan:
+    cmp ecx, r12d
+    jae .dotDone
+    cmp byte [r11 + rcx], '.'
+    jne .dotNext
+    mov r15d, ecx
+.dotNext:
+    inc ecx
+    jmp .dotScan
+.dotDone:
+    mov r10d, r12d
+    test r15d, r15d
+    js .baseStart
+    mov r10d, r15d
+.baseStart:
+    xor ebx, ebx
+    xor ecx, ecx
+.baseLoop:
+    cmp ecx, r10d
+    jae .baseDone
+    movzx eax, byte [r11 + rcx]
+    call fat32UpperEax
+    mov r9d, eax
+    mov edi, eax
+    call fat32ShortChar
+    test eax, eax
+    jz .baseNext
+    cmp ebx, 6
+    jae .baseNext
+    mov [r13 + rbx], r9b
+    inc ebx
+.baseNext:
+    inc ecx
+    jmp .baseLoop
+.baseDone:
+    test ebx, ebx
+    jnz .haveBase
+    mov byte [r13], '_'
+    mov ebx, 1
+.haveBase:
+    cmp ebx, 6
+    jbe .baseFit
+    mov ebx, 6
+.baseFit:
+    mov byte [r13 + rbx], '~'
+    inc ebx
+    mov eax, r14d
+    add eax, '0'
+    mov [r13 + rbx], al
+    xor ebx, ebx
+    test r15d, r15d
+    js .aliasOut
+    mov ecx, r15d
+    inc ecx
+.extLoop:
+    cmp ecx, r12d
+    jae .aliasOut
+    movzx eax, byte [r11 + rcx]
+    call fat32UpperEax
+    mov r9d, eax
+    mov edi, eax
+    call fat32ShortChar
+    test eax, eax
+    jz .extNext
+    cmp ebx, 3
+    jae .extNext
+    mov [r13 + rbx + 8], r9b
+    inc ebx
+.extNext:
+    inc ecx
+    jmp .extLoop
+.aliasOut:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32BuildShortEntry(rdi = 32 byte out, esi = cluster, edx = size):
+; fills a plain 8.3 archive directory entry using the name in fat32ShortBuf.
+fat32BuildShortEntry:
+    mov r8d, esi
+    mov r9d, edx
+    push rdi
+    xor eax, eax
+    mov ecx, 4
+    cld
+    rep stosq
+    pop rdi
+    push rdi
+    lea rsi, [rel fat32ShortBuf]
+    mov ecx, 11
+    rep movsb
+    pop rdi
+    mov byte [rdi + 11], 0x20
+    mov [rdi + 26], r8w
+    mov eax, r8d
+    shr eax, 16
+    mov [rdi + 20], ax
+    mov [rdi + 28], r9d
+    ret
+
+; fat32StoreEntry(rdi = record with cluster 0, size 4, lba 12, offset 16)
+; -> eax = 0 ok, -1 on error. Writes a plain 8.3 archive entry with the
+; name from fat32ShortBuf into the recorded directory slot.
+fat32StoreEntry:
+    push rbx
+    push r12
+    mov r12, rdi
+    lea rdi, [rel fat32EntryBuf]
+    mov esi, [r12]
+    mov edx, [r12 + 4]
+    call fat32BuildShortEntry
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    mov eax, [r12 + 16]
+    lea rdi, [rel fat32SectorBuf]
+    add rdi, rax
+    lea rsi, [rel fat32EntryBuf]
+    mov ecx, 4
+    cld
+    rep movsq
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; fat32StoreLfn(rdi = record with cluster 0, size 4, lba 12, offset 16,
+; esi = LFN entry count, rdx = leaf pointer, ecx = leaf length) -> eax = 0
+; ok, -1 on error. Writes the LFN entries in reverse sequence order with
+; UTF-16 ASCII code units and the short name checksum, then the short
+; entry, all into the same directory sector.
+fat32StoreLfn:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+    mov r15d, ecx
+    lea rdi, [rel fat32EntryBuf]
+    mov esi, [r12]
+    mov edx, [r12 + 4]
+    call fat32BuildShortEntry
+    lea rsi, [rel fat32ShortBuf]
+    xor r8d, r8d
+    xor r9d, r9d
+.sum:
+    movzx eax, byte [rsi + r9]
+    mov edx, r8d
+    shr edx, 1
+    and r8d, 1
+    shl r8d, 7
+    add r8d, edx
+    add r8d, eax
+    and r8d, 0xFF
+    inc r9d
+    cmp r9d, 11
+    jb .sum
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    mov eax, [r12 + 16]
+    lea rdi, [rel fat32SectorBuf]
+    add rdi, rax
+    mov ebx, r13d
+.lfnLoop:
+    test ebx, ebx
+    jz .shortEntry
+    push rdi
+    xor eax, eax
+    mov ecx, 4
+    cld
+    rep stosq
+    pop rdi
+    mov eax, ebx
+    cmp ebx, r13d
+    jne .noStart
+    or eax, 0x40
+.noStart:
+    mov [rdi], al
+    mov byte [rdi + 11], 0x0F
+    mov byte [rdi + 12], 0
+    mov [rdi + 13], r8b
+    mov eax, ebx
+    dec eax
+    imul eax, eax, 13
+    xor ecx, ecx
+.charLoop:
+    cmp ecx, 13
+    jae .lfnNext
+    mov edx, eax
+    add edx, ecx
+    cmp edx, r15d
+    jb .fromName
+    cmp edx, r15d
+    je .zeroTerm
+    mov edx, 0xFFFF
+    jmp .place
+.zeroTerm:
+    xor edx, edx
+    jmp .place
+.fromName:
+    movzx edx, byte [r14 + rdx]
+.place:
+    cmp ecx, 5
+    jb .first5
+    cmp ecx, 11
+    jb .mid6
+    mov r9d, ecx
+    sub r9d, 11
+    shl r9d, 1
+    add r9d, 28
+    jmp .store
+.first5:
+    mov r9d, ecx
+    shl r9d, 1
+    inc r9d
+    jmp .store
+.mid6:
+    mov r9d, ecx
+    sub r9d, 5
+    shl r9d, 1
+    add r9d, 14
+.store:
+    mov [rdi + r9], dx
+    inc ecx
+    jmp .charLoop
+.lfnNext:
+    add rdi, 32
+    dec ebx
+    jmp .lfnLoop
+.shortEntry:
+    lea rsi, [rel fat32EntryBuf]
+    mov ecx, 4
+    cld
+    rep movsq
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; fat32UpdateEntry(rdi = record with lba 12, offset 16, esi = cluster,
+; edx = size) -> eax = 0 ok, -1 on error. Updates the first cluster and
+; size of an existing entry in place and keeps its name and attributes.
+fat32UpdateEntry:
+    push rbx
+    push r12
+    mov r12, rdi
+    mov r8d, esi
+    mov r9d, edx
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    mov eax, [r12 + 16]
+    lea rdi, [rel fat32SectorBuf]
+    add rdi, rax
+    mov [rdi + 26], r8w
+    mov eax, r8d
+    shr eax, 16
+    mov [rdi + 20], ax
+    mov [rdi + 28], r9d
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; fat32ClearSlots(rdi = record with lba 12, offset 16, esi = count) ->
+; eax = 0 ok, -1 on error. Zeroes count consecutive directory slots.
+fat32ClearSlots:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13d, esi
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    mov eax, [r12 + 16]
+    lea rdi, [rel fat32SectorBuf]
+    add rdi, rax
+    mov ecx, r13d
+    shl ecx, 5
+    xor eax, eax
+    cld
+    rep stosb
+    mov edi, [r12 + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32ClusterIsZero(edi = cluster) -> eax = 1 when every data sector of
+; the cluster is zero, 0 when not, -1 on read error.
+fat32ClusterIsZero:
+    push rbx
+    push r12
+    mov r12d, edi
+    xor ebx, ebx
+.secLoop:
+    cmp ebx, [rel fat32Spc]
+    jae .zero
+    mov eax, r12d
+    sub eax, 2
+    mov ecx, [rel fat32Spc]
+    imul eax, ecx
+    add eax, ebx
+    add eax, [rel fat32DataLba]
+    mov edi, eax
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .err
+    lea rdi, [rel fat32SectorBuf]
+    xor ecx, ecx
+.chk:
+    cmp ecx, 64
+    jae .nextSec
+    cmp qword [rdi + rcx*8], 0
+    jne .nonzero
+    inc ecx
+    jmp .chk
+.nextSec:
+    inc ebx
+    jmp .secLoop
+.zero:
+    mov eax, 1
+    jmp .out
+.nonzero:
+    xor eax, eax
+    jmp .out
+.err:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; fat32TrimDir(edi = directory first cluster) -> eax = 0 ok, -1 on error.
+; Frees trailing directory clusters while they stay one cluster and their
+; data sectors are all zero, so a directory that grew can shrink again.
+fat32TrimDir:
+    push rbx
+    push r12
+    push r13
+    mov r12d, edi
+.loop:
+    mov ebx, r12d
+    mov r13d, r12d
+.walk:
+    mov edi, r13d
+    call fat32FatNext
+    cmp eax, -1
+    je .fail
+    cmp eax, 0x0FFFFFF8
+    jae .lastFound
+    cmp eax, 2
+    jb .ok
+    mov ebx, r13d
+    mov r13d, eax
+    jmp .walk
+.lastFound:
+    cmp r13d, r12d
+    je .ok
+    mov edi, r13d
+    call fat32ClusterIsZero
+    cmp eax, 1
+    jne .ok
+    mov edi, ebx
+    mov esi, 0x0FFFFFFF
+    call fat32FatSet
+    test eax, eax
+    jnz .fail
+    mov edi, r13d
+    call fat32FreeChain
+    test eax, eax
+    jnz .fail
+    jmp .loop
+.ok:
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32WriteFile(rdi = path pointer, esi = path length, rdx = data pointer,
+; rcx = data length) -> rax = bytes written or -1 on error. Replaces an
+; existing file or creates a new one in an existing directory, truncating
+; old clusters, allocating a fresh chain in every FAT copy and zeroing the
+; tail of the last sector. Plain uppercase 8.3 names get one short entry.
+; Other ASCII names get LFN entries with a generated alias such as
+; NAME~1.TXT, with a suffix retry when the alias already exists. A full
+; directory grows by one cluster.
+fat32WriteFile:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+    mov r15, rcx
+    cmp byte [rel fat32Ready], 1
+    jne .fail
+    test r13d, r13d
+    jz .fail
+    cmp r13d, 64
+    ja .fail
+    cmp r15, 1048576
+    ja .fail
+    sub rsp, 128
+    mov ebx, -1
+    xor ecx, ecx
+.scanSlash:
+    cmp ecx, r13d
+    jae .slashDone
+    cmp byte [r12 + rcx], '/'
+    jne .nextChar
+    mov ebx, ecx
+.nextChar:
+    inc ecx
+    jmp .scanSlash
+.slashDone:
+    mov eax, ebx
+    inc eax
+    lea rax, [r12 + rax]
+    mov [rsp + 24], rax
+    mov eax, r13d
+    sub eax, ebx
+    dec eax
+    mov [rsp + 32], eax
+    test eax, eax
+    jz .failPop
+    mov eax, [rel fat32RootCluster]
+    mov [rsp + 36], eax
+    cmp ebx, -1
+    je .parentOk
+    test ebx, ebx
+    jz .failPop
+    mov rdi, r12
+    mov esi, ebx
+    lea rdx, [rsp]
+    call fat32Lookup
+    test eax, eax
+    jnz .failPop
+    test dword [rsp + 8], 0x10
+    jz .failPop
+    mov eax, [rsp]
+    cmp eax, 2
+    jb .failPop
+    mov [rsp + 36], eax
+.parentOk:
+    mov rdi, [rsp + 24]
+    mov esi, [rsp + 32]
+    call fat32LeafNeedsLfn
+    mov [rsp + 44], eax
+    test eax, eax
+    jz .plainSetup
+    mov rdi, [rsp + 24]
+    mov ecx, [rsp + 32]
+    xor edx, edx
+.asciiCheck:
+    cmp edx, ecx
+    jae .lfnSetup
+    cmp byte [rdi + rdx], 0x80
+    jae .failPop
+    inc edx
+    jmp .asciiCheck
+.plainSetup:
+    mov rdi, [rsp + 24]
+    mov esi, [rsp + 32]
+    lea rdx, [rel fat32ShortBuf]
+    call fat32ShortName
+    test eax, eax
+    jnz .failPop
+    mov dword [rel fat32ShortValid], 1
+    mov rax, [rsp + 24]
+    mov [rel fat32CompPtr], rax
+    mov eax, [rsp + 32]
+    mov [rel fat32CompLen], eax
+    jmp .lookup
+.lfnSetup:
+    mov dword [rel fat32ShortValid], 0
+    mov rax, [rsp + 24]
+    mov [rel fat32CompPtr], rax
+    mov eax, [rsp + 32]
+    mov [rel fat32CompLen], eax
+.lookup:
+    mov edi, [rsp + 36]
+    lea rsi, [rsp]
+    call fat32FindEntry
+    test eax, eax
+    jz .existing
+    mov eax, [rsp + 44]
+    test eax, eax
+    jz .slotFindPlain
+    mov ebx, 1
+.aliasTry:
+    cmp ebx, 9
+    ja .failPop
+    mov rdi, [rsp + 24]
+    mov esi, [rsp + 32]
+    lea rdx, [rel fat32ShortBuf]
+    mov ecx, ebx
+    call fat32AliasName
+    mov dword [rel fat32ShortValid], 1
+    mov dword [rel fat32CompLen], 0
+    lea rax, [rel fat32ShortBuf]
+    mov [rel fat32CompPtr], rax
+    mov edi, [rsp + 36]
+    lea rsi, [rsp + 96]
+    call fat32FindEntry
+    test eax, eax
+    jnz .aliasChosen
+    inc ebx
+    jmp .aliasTry
+.aliasChosen:
+    mov eax, [rsp + 32]
+    add eax, 13
+    xor edx, edx
+    mov ecx, 13
+    div ecx
+    mov [rsp + 80], eax
+    inc eax
+    mov [rsp + 84], eax
+    jmp .slotFindCount
+.slotFindPlain:
+    mov dword [rsp + 80], 0
+    mov dword [rsp + 84], 1
+.slotFindCount:
+    mov edi, [rsp + 36]
+    mov esi, [rsp + 84]
+    lea rdx, [rsp]
+    call fat32FindFreeRun
+    test eax, eax
+    jnz .failPop
+    mov dword [rsp + 40], 1
+    jmp .slotReady
+.existing:
+    test dword [rsp + 8], 0x10
+    jnz .failPop
+    mov dword [rsp + 40], 0
+    mov eax, [rsp + 44]
+    test eax, eax
+    jz .existingPlain
+    mov eax, [rsp + 32]
+    add eax, 13
+    xor edx, edx
+    mov ecx, 13
+    div ecx
+    mov [rsp + 80], eax
+    inc eax
+    mov [rsp + 84], eax
+    jmp .slotReady
+.existingPlain:
+    mov dword [rsp + 80], 0
+    mov dword [rsp + 84], 1
+.slotReady:
+    cmp dword [rsp + 40], 0
+    jne .writeData
+    mov edi, [rsp]
+    call fat32FreeChain
+    test eax, eax
+    jnz .failPop
+.writeData:
+    mov dword [rsp + 48], 0
+    mov dword [rsp + 52], 0
+    mov [rsp + 56], r15
+    mov [rsp + 64], r14
+    test r15, r15
+    jz .entryWrite
+.allocLoop:
+    cmp qword [rsp + 56], 0
+    je .chainDone
+    call fat32AllocCluster
+    cmp eax, -1
+    je .writeFail
+    mov [rsp + 72], eax
+    cmp dword [rsp + 48], 0
+    jne .link
+    mov [rsp + 48], eax
+    jmp .linked
+.link:
+    mov edi, [rsp + 52]
+    mov esi, [rsp + 72]
+    call fat32FatSet
+    test eax, eax
+    jnz .writeFail
+.linked:
+    xor ebx, ebx
+.writeSectorLoop:
+    cmp ebx, [rel fat32Spc]
+    jae .clusterWritten
+    mov eax, [rsp + 72]
+    sub eax, 2
+    mov ecx, [rel fat32Spc]
+    imul eax, ecx
+    add eax, ebx
+    add eax, [rel fat32DataLba]
+    mov [rsp + 76], eax
+    lea rdi, [rel fat32SectorBuf]
+    xor eax, eax
+    mov ecx, 64
+    cld
+    rep stosq
+    mov rax, [rsp + 56]
+    test rax, rax
+    jz .sectorReady
+    mov rcx, 512
+    cmp rax, rcx
+    jbe .chunk
+    mov rax, rcx
+.chunk:
+    mov rdx, rax
+    mov rsi, [rsp + 64]
+    lea rdi, [rel fat32SectorBuf]
+    mov rcx, rdx
+    rep movsb
+    add [rsp + 64], rdx
+    sub [rsp + 56], rdx
+.sectorReady:
+    mov edi, [rsp + 76]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .writeFail
+    inc ebx
+    jmp .writeSectorLoop
+.clusterWritten:
+    mov eax, [rsp + 72]
+    mov [rsp + 52], eax
+    jmp .allocLoop
+.chainDone:
+    mov edi, [rsp + 52]
+    mov esi, 0x0FFFFFFF
+    call fat32FatSet
+    test eax, eax
+    jnz .writeFail
+.entryWrite:
+    mov eax, [rsp + 48]
+    mov [rsp], eax
+    mov eax, r15d
+    mov [rsp + 4], eax
+    cmp dword [rsp + 40], 0
+    je .updateExisting
+    cmp dword [rsp + 44], 0
+    je .newPlain
+    lea rdi, [rsp]
+    mov esi, [rsp + 80]
+    mov rdx, [rsp + 24]
+    mov ecx, [rsp + 32]
+    call fat32StoreLfn
+    test eax, eax
+    jnz .writeFail
+    jmp .entryStored
+.newPlain:
+    lea rdi, [rsp]
+    call fat32StoreEntry
+    test eax, eax
+    jnz .writeFail
+    jmp .entryStored
+.updateExisting:
+    lea rdi, [rsp]
+    mov esi, [rsp + 48]
+    mov edx, r15d
+    call fat32UpdateEntry
+    test eax, eax
+    jnz .writeFail
+.entryStored:
+    mov rax, r15
+    add rsp, 128
+    jmp .out
+.writeFail:
+    mov edi, [rsp + 48]
+    call fat32FreeChain
+    cmp dword [rsp + 40], 0
+    je .failExisting
+    lea rdi, [rsp]
+    mov esi, [rsp + 84]
+    call fat32ClearSlots
+    jmp .failDone
+.failExisting:
+    lea rdi, [rsp]
+    xor esi, esi
+    xor edx, edx
+    call fat32UpdateEntry
+.failDone:
+    mov rax, -1
+    add rsp, 128
+    jmp .out
+.failPop:
+    add rsp, 128
+.fail:
+    mov rax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat32DeleteFile(rdi = path pointer, esi = path length) -> eax = 0 ok,
+; -1 on error. Frees the cluster chain, removes the LFN entries that
+; precede the short entry when their checksum matches, and marks the
+; entries deleted. When the run is the last used region in its sector,
+; the slots are zeroed so the end marker moves back, and empty trailing
+; directory clusters are freed.
+fat32DeleteFile:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    cmp byte [rel fat32Ready], 1
+    jne .fail
+    test r13d, r13d
+    jz .fail
+    cmp r13d, 64
+    ja .fail
+    sub rsp, 32
+    mov ebx, -1
+    xor ecx, ecx
+.scanSlash:
+    cmp ecx, r13d
+    jae .slashDone
+    cmp byte [r12 + rcx], '/'
+    jne .nextChar
+    mov ebx, ecx
+.nextChar:
+    inc ecx
+    jmp .scanSlash
+.slashDone:
+    mov eax, ebx
+    inc eax
+    lea r14, [r12 + rax]
+    mov r15d, r13d
+    sub r15d, eax
+    test r15d, r15d
+    jz .failPop
+    mov eax, [rel fat32RootCluster]
+    mov [rsp + 24], eax
+    cmp ebx, -1
+    je .parentOk
+    test ebx, ebx
+    jz .failPop
+    mov rdi, r12
+    mov esi, ebx
+    lea rdx, [rsp]
+    call fat32Lookup
+    test eax, eax
+    jnz .failPop
+    test dword [rsp + 8], 0x10
+    jz .failPop
+    mov eax, [rsp]
+    cmp eax, 2
+    jb .failPop
+    mov [rsp + 24], eax
+.parentOk:
+    mov rdi, r14
+    mov esi, r15d
+    call fat32LeafNeedsLfn
+    test eax, eax
+    jz .plainName
+    mov dword [rel fat32ShortValid], 0
+    mov [rel fat32CompPtr], r14
+    mov [rel fat32CompLen], r15d
+    jmp .find
+.plainName:
+    mov rdi, r14
+    mov esi, r15d
+    lea rdx, [rel fat32ShortBuf]
+    call fat32ShortName
+    test eax, eax
+    jnz .failPop
+    mov dword [rel fat32ShortValid], 1
+    mov [rel fat32CompPtr], r14
+    mov [rel fat32CompLen], r15d
+.find:
+    mov edi, [rsp + 24]
+    lea rsi, [rsp]
+    call fat32FindEntry
+    test eax, eax
+    jnz .failPop
+    test dword [rsp + 8], 0x10
+    jnz .failPop
+    mov edi, [rsp]
+    call fat32FreeChain
+    test eax, eax
+    jnz .failPop
+    mov edi, [rsp + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .failPop
+    mov eax, [rsp + 16]
+    lea rsi, [rel fat32SectorBuf]
+    add rsi, rax
+    xor r8d, r8d
+    xor r9d, r9d
+.sumLoop:
+    movzx eax, byte [rsi + r9]
+    mov edx, r8d
+    shr edx, 1
+    and r8d, 1
+    shl r8d, 7
+    add r8d, edx
+    add r8d, eax
+    and r8d, 0xFF
+    inc r9d
+    cmp r9d, 11
+    jb .sumLoop
+    mov r9d, [rsp + 16]
+.backLoop:
+    cmp r9d, 32
+    jb .backDone
+    mov eax, r9d
+    sub eax, 32
+    lea rsi, [rel fat32SectorBuf]
+    add rsi, rax
+    movzx edx, byte [rsi + 11]
+    and edx, 0x0F
+    cmp edx, 0x0F
+    jne .backDone
+    movzx edx, byte [rsi + 13]
+    cmp edx, r8d
+    jne .backDone
+    sub r9d, 32
+    jmp .backLoop
+.backDone:
+    mov eax, [rsp + 16]
+    mov rdx, rax
+    add rdx, 32
+.checkZero:
+    cmp rdx, 512
+    jae .trim
+    lea rsi, [rel fat32SectorBuf]
+    cmp byte [rsi + rdx], 0
+    jne .markDeleted
+    inc rdx
+    jmp .checkZero
+.trim:
+    lea rdi, [rel fat32SectorBuf]
+    add rdi, r9
+    mov ecx, [rsp + 16]
+    add ecx, 32
+    sub ecx, r9d
+    xor eax, eax
+    cld
+    rep stosb
+    jmp .writeBack
+.markDeleted:
+    lea rsi, [rel fat32SectorBuf]
+.markLoop:
+    cmp r9d, [rsp + 16]
+    jae .markLast
+    mov byte [rsi + r9], 0xE5
+    add r9d, 32
+    jmp .markLoop
+.markLast:
+    mov eax, [rsp + 16]
+    mov byte [rsi + rax], 0xE5
+.writeBack:
+    mov edi, [rsp + 12]
+    lea rsi, [rel fat32SectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .failPop
+    mov edi, [rsp + 24]
+    call fat32TrimDir
+    xor eax, eax
+    add rsp, 32
+    jmp .out
+.failPop:
+    add rsp, 32
+.fail:
+    mov eax, -1
 .out:
     pop r15
     pop r14

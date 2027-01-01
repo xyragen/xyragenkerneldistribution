@@ -272,7 +272,8 @@ def pack(args):
     root32 = dirent("HELLO.TXT", 0x20, hello32_cluster, len(hello32_data)) \
         + dirent_long("Long Fat32 Name.txt", b"LONGFA~1TXT", 0x20,
                       long32_cluster, len(long32_data)) \
-        + dirent("SUB", 0x10, subdir32_cluster, 0)
+        + dirent("SUB", 0x10, subdir32_cluster, 0) \
+        + dirent("TMP.TXT", 0x20, 0, 0)
     sub32 = dirent(".", 0x10, subdir32_cluster, 0) \
         + dirent("..", 0x10, 0, 0) \
         + dirent("INNER.TXT", 0x20, inner32_cluster, len(inner32_data))
