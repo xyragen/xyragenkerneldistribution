@@ -5,13 +5,13 @@ e820 entries: 9
 cpu: AuthenticAMD QEMU Virtual CPU version 2.5+
 [PASS] e820 map
 memory: usable 255 MiB, highest 0x0000010000000000
-pmm: 65503 pages, 468 used
-paging: 4 level, cr3 0x00000000001D4000
+pmm: 65495 pages, 469 used
+paging: 4 level, cr3 0x00000000001D5000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
 userspace: ring 3 ready
-pci: bus 0 devices: 6
+pci: bus 0 devices: 7
 [PASS] ramfs files
 [PASS] ramfs directories
 [PASS] ramfs readdir and rename
@@ -61,6 +61,8 @@ pci: bus 0 devices: 6
 [PASS] fat16 write and delete
 [PASS] fat32 volume
 [PASS] fat32 write and delete
+[PASS] nvme controller
+[PASS] nvme sector write
 [PASS] privacy default deny
 [PASS] privacy rule priority
 [PASS] privacy rule table
@@ -81,4 +83,4 @@ user: hello from ring 3
 user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
-selftest: 65 passed, 0 failed
+selftest: 67 passed, 0 failed
