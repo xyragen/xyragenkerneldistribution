@@ -53,6 +53,10 @@ extern procCopyFds
 extern procGetPgid
 extern procSetPgid
 extern procCopyPgid
+extern procCopySession
+extern procGetPpid
+extern procGetSid
+extern procSetSid
 extern vfsFind
 extern vfsCreate
 extern vfsPackId
@@ -75,6 +79,12 @@ extern rtcUnixTime
 
 section .rodata
 strForkChild: db "fork-child", 0
+strUnameSys: db "XKD"
+strUnameNode: db "xkd"
+strUnameRel: db "0.1.0"
+strUnameVer: db "XKD 2026"
+strUnameMach: db "x86_64"
+strUnameDom: db "(none)"
 
 section .text
 
@@ -95,6 +105,105 @@ userCheckBuffer:
     ret
 .bad:
     xor eax, eax
+    ret
+
+; sysResolvePath(rdi = user path pointer, rsi = path length, rdx = kernel
+; buffer of at least 96 bytes) -> eax = resolved length or negative errno.
+; The resolved path sits at the buffer start and the raw user path is first
+; copied to buffer + 48. An absolute path loses its leading slash; a
+; relative path is joined with the current process working directory.
+sysResolvePath:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    test r13, r13
+    jz .empty
+    cmp r13, RAMFS_NAME_MAX
+    ja .tooLong
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .fault
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    lea rdi, [r14 + 48]
+    mov rsi, r12
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .fault
+    cmp byte [r14 + 48], '/'
+    jne .relative
+    mov ecx, r13d
+    dec ecx
+    jz .empty
+    lea rsi, [r14 + 49]
+    mov rdi, r14
+    mov eax, ecx
+    cld
+    rep movsb
+    jmp .out
+.relative:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .plain
+    call procGet
+    test rax, rax
+    jz .plain
+    mov rbp, rax
+    mov ecx, [rbp + PROC_CWDLEN]
+    test ecx, ecx
+    jz .plain
+    mov eax, ecx
+    add eax, r13d
+    inc eax
+    cmp eax, RAMFS_NAME_MAX
+    ja .tooLong
+    mov r15d, eax
+    lea rsi, [rbp + PROC_CWD]
+    mov rdi, r14
+    mov ecx, [rbp + PROC_CWDLEN]
+    cld
+    rep movsb
+    mov byte [rdi], '/'
+    inc rdi
+    lea rsi, [r14 + 48]
+    mov ecx, r13d
+    rep movsb
+    mov eax, r15d
+    jmp .out
+.plain:
+    lea rsi, [r14 + 48]
+    mov rdi, r14
+    mov ecx, r13d
+    cld
+    rep movsb
+    mov eax, r13d
+    jmp .out
+.empty:
+    xor eax, eax
+    jmp .out
+.tooLong:
+    mov rax, -ENAMETOOLONG
+    jmp .out
+.fault:
+    mov rax, -EFAULT
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
     ret
 
 ; syscallDispatch(rdi = pointer to saved register frame)
@@ -166,6 +275,18 @@ syscallDispatch:
     je .seek
     cmp rax, SYS_PIPE2
     je .pipe2
+    cmp rax, SYS_UNAME
+    je .uname
+    cmp rax, SYS_GETPPID
+    je .getppid
+    cmp rax, SYS_SETSID
+    je .setsid
+    cmp rax, SYS_GETSID
+    je .getsid
+    cmp rax, SYS_CHDIR
+    je .chdir
+    cmp rax, SYS_GETCWD
+    je .getcwd
     mov rax, -ENOSYS
     jmp .ret
 
@@ -565,6 +686,9 @@ syscallDispatch:
     mov rdi, [rbx + PROC_PID]
     mov esi, r15d
     call procCopyPgid
+    mov rdi, [rbx + PROC_PID]
+    mov esi, r15d
+    call procCopySession
 .forkNoCaps:
     lea rdi, [rel strForkChild]
     lea rsi, [rel userForkEntry]
@@ -622,14 +746,6 @@ syscallDispatch:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
-    cmp r13, RAMFS_NAME_MAX
-    ja .openNametoolong
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .openFault
     test r13, r13
     jz .openInval
     mov rax, r14
@@ -637,17 +753,18 @@ syscallDispatch:
     jnz .openInval
     test r14d, ~O_FLAG_MASK
     jnz .openInval
-    sub rsp, 64
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    mov rdi, rsp
-    mov rsi, rbx
-    mov rdx, r13
-    call userCopyFromUser
-    test eax, eax
-    jnz .openFaultPop
-    mov rdi, rsp
+    sub rsp, 128
+    mov rdi, rbx
     mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
+    test eax, eax
+    js .openPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .openInvalPop
+    mov rdi, rsp
+    mov esi, r13d
     call vfsFind
     test eax, eax
     jns .openFound
@@ -702,8 +819,14 @@ syscallDispatch:
     mov [rcx + r8 + PROC_FDS], eax
     mov dword [rcx + r8 + PROC_FDS + 4], 0
     mov eax, edx
-    add rsp, 64
+    add rsp, 128
     jmp .ret
+.openPathErr:
+    movsxd rax, eax
+    jmp .openPopRet
+.openInvalPop:
+    mov rax, -EINVAL
+    jmp .openPopRet
 .openFaultPop:
     mov rax, -EFAULT
     jmp .openPopRet
@@ -723,7 +846,7 @@ syscallDispatch:
     mov rax, -EMFILE
     jmp .openPopRet
 .openPopRet:
-    add rsp, 64
+    add rsp, 128
     jmp .ret
 .openNametoolong:
     mov rax, -ENAMETOOLONG
@@ -1057,25 +1180,18 @@ syscallDispatch:
 .exec:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
-    cmp r13, RAMFS_NAME_MAX
-    ja .execNametoolong
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .execFault
     test r13, r13
     jz .execInval
     sub rsp, 160
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    mov rdi, rsp
-    mov rsi, rbx
-    mov rdx, r13
-    call userCopyFromUser
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
     test eax, eax
-    jnz .execFaultPop
+    js .execPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .execInvalPop
     mov rdi, rsp
     mov esi, r13d
     call vfsFind
@@ -1215,6 +1331,13 @@ syscallDispatch:
 .execEnomemPop:
     mov rax, -ENOMEM
     jmp .execPopRet
+.execPathErr:
+    movsxd rax, eax
+    add rsp, 160
+    jmp .ret
+.execInvalPop:
+    mov rax, -EINVAL
+    jmp .execPopRet
 .execFaultPop:
     mov rax, -EFAULT
     jmp .execPopRet
@@ -1235,25 +1358,18 @@ syscallDispatch:
 .mkdir:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
-    cmp r13, RAMFS_NAME_MAX
-    ja .mkdirNametoolong
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .mkdirFault
     test r13, r13
     jz .mkdirInval
-    sub rsp, 64
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    mov rdi, rsp
-    mov rsi, rbx
-    mov rdx, r13
-    call userCopyFromUser
+    sub rsp, 128
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
     test eax, eax
-    jnz .mkdirFaultPop
+    js .mkdirPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .mkdirInvalPop
     mov rdi, rsp
     mov esi, r13d
     call vfsMkdir
@@ -1272,8 +1388,14 @@ syscallDispatch:
 .mkdirOk:
     xor eax, eax
 .mkdirPopRet:
-    add rsp, 64
+    add rsp, 128
     jmp .ret
+.mkdirPathErr:
+    movsxd rax, eax
+    jmp .mkdirPopRet
+.mkdirInvalPop:
+    mov rax, -EINVAL
+    jmp .mkdirPopRet
 .mkdirFaultPop:
     mov rax, -EFAULT
     jmp .mkdirPopRet
@@ -1292,25 +1414,18 @@ syscallDispatch:
 .unlink:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
-    cmp r13, RAMFS_NAME_MAX
-    ja .unlinkNametoolong
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .unlinkFault
     test r13, r13
     jz .unlinkInval
-    sub rsp, 64
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    mov rdi, rsp
-    mov rsi, rbx
-    mov rdx, r13
-    call userCopyFromUser
+    sub rsp, 128
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
     test eax, eax
-    jnz .unlinkFaultPop
+    js .unlinkPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .unlinkInvalPop
     mov rdi, rsp
     mov esi, r13d
     call vfsUnlink
@@ -1336,8 +1451,14 @@ syscallDispatch:
 .unlinkOk:
     xor eax, eax
 .unlinkPopRet:
-    add rsp, 64
+    add rsp, 128
     jmp .ret
+.unlinkPathErr:
+    movsxd rax, eax
+    jmp .unlinkPopRet
+.unlinkInvalPop:
+    mov rax, -EINVAL
+    jmp .unlinkPopRet
 .unlinkFaultPop:
     mov rax, -EFAULT
     jmp .unlinkPopRet
@@ -1361,15 +1482,6 @@ syscallDispatch:
     mov r15, [r12 + REGS_RCX]
     cmp r13, RAMFS_NAME_MAX
     ja .rdNametoolong
-    test r13, r13
-    jz .rdPathOk
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .rdFault
-.rdPathOk:
     mov rbp, [r12 + REGS_R8]
     test rbp, rbp
     jz .rdInval
@@ -1385,17 +1497,13 @@ syscallDispatch:
     test eax, eax
     jz .rdFault
     sub rsp, 128
-    test r13, r13
-    jz .rdNoPath
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    mov rdi, rsp
-    mov rsi, rbx
-    mov rdx, r13
-    call userCopyFromUser
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
     test eax, eax
-    jnz .rdFaultPop
-.rdNoPath:
+    js .rdPathErr
+    mov r13d, eax
     mov rdi, rsp
     mov esi, r13d
     mov edx, r14d
@@ -1440,6 +1548,9 @@ syscallDispatch:
     xor eax, eax
     add rsp, 128
     jmp .ret
+.rdPathErr:
+    movsxd rax, eax
+    jmp .rdPopRet
 .rdFaultPop:
     mov rax, -EFAULT
     jmp .rdPopRet
@@ -1463,43 +1574,29 @@ syscallDispatch:
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
     mov r15, [r12 + REGS_RCX]
-    cmp r13, RAMFS_NAME_MAX
-    ja .renNametoolong
-    cmp r15, RAMFS_NAME_MAX
-    ja .renNametoolong
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .renFault
     test r13, r13
     jz .renInval
-    mov rdi, r14
-    mov rsi, r15
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .renFault
     test r15, r15
     jz .renInval
-    sub rsp, 128
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    mov rdi, rsp
-    mov rsi, rbx
-    mov rdx, r13
-    call userCopyFromUser
+    sub rsp, 192
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
     test eax, eax
-    jnz .renFaultPop
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    lea rdi, [rsp + 64]
-    mov rsi, r14
-    mov rdx, r15
-    call userCopyFromUser
+    js .renPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .renInvalPop
+    mov rdi, r14
+    mov rsi, r15
+    lea rdx, [rsp + 64]
+    call sysResolvePath
     test eax, eax
-    jnz .renFaultPop
+    js .renPathErr
+    mov r15d, eax
+    test r15d, r15d
+    jz .renInvalPop
     mov rdi, rsp
     mov esi, r13d
     lea rdx, [rsp + 64]
@@ -1528,8 +1625,14 @@ syscallDispatch:
 .renOk:
     xor eax, eax
 .renPopRet:
-    add rsp, 128
+    add rsp, 192
     jmp .ret
+.renPathErr:
+    movsxd rax, eax
+    jmp .renPopRet
+.renInvalPop:
+    mov rax, -EINVAL
+    jmp .renPopRet
 .renFaultPop:
     mov rax, -EFAULT
     jmp .renPopRet
@@ -1597,14 +1700,6 @@ syscallDispatch:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
-    cmp r13, RAMFS_NAME_MAX
-    ja .statNametoolong
-    mov rdi, rbx
-    mov rsi, r13
-    mov edx, RAMFS_NAME_MAX
-    call userCheckBuffer
-    test eax, eax
-    jz .statFault
     test r13, r13
     jz .statInval
     mov rdi, r14
@@ -1613,15 +1708,16 @@ syscallDispatch:
     call userCheckBuffer
     test eax, eax
     jz .statFault
-    sub rsp, 80
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    mov rdi, rsp
-    mov rsi, rbx
-    mov rdx, r13
-    call userCopyFromUser
+    sub rsp, 128
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
     test eax, eax
-    jnz .statFaultPop
+    js .statPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .statInvalPop
     mov qword [rsp + 64], 0
     mov qword [rsp + 72], 0
     mov rdi, rsp
@@ -1639,15 +1735,21 @@ syscallDispatch:
     test eax, eax
     jnz .statFaultPop
     xor eax, eax
-    add rsp, 80
+    add rsp, 128
     jmp .ret
+.statPathErr:
+    movsxd rax, eax
+    jmp .statPopRet
+.statInvalPop:
+    mov rax, -EINVAL
+    jmp .statPopRet
 .statFaultPop:
     mov rax, -EFAULT
     jmp .statPopRet
 .statNoentPop:
     mov rax, -ENOENT
 .statPopRet:
-    add rsp, 80
+    add rsp, 128
     jmp .ret
 .statNametoolong:
     mov rax, -ENAMETOOLONG
@@ -1748,6 +1850,241 @@ syscallDispatch:
     jmp .ret
 .pgPerm:
     mov rax, -EPERM
+    jmp .ret
+
+; uname(rdi = user buffer for six 65 byte fields): fills sysname, nodename,
+; release, version, machine and domain name.
+.uname:
+    mov rbx, [r12 + REGS_RDI]
+    mov rdi, rbx
+    mov esi, UTS_SIZE
+    mov edx, UTS_SIZE
+    call userCheckBuffer
+    test eax, eax
+    jz .unameFault
+    sub rsp, 400
+    mov rdi, rsp
+    xor eax, eax
+    mov ecx, 400 / 8
+    cld
+    rep stosq
+    mov rdi, rsp
+    lea rsi, [rel strUnameSys]
+    mov ecx, 3
+    rep movsb
+    lea rdi, [rsp + UTS_FIELD_SIZE]
+    lea rsi, [rel strUnameNode]
+    mov ecx, 3
+    rep movsb
+    lea rdi, [rsp + 2 * UTS_FIELD_SIZE]
+    lea rsi, [rel strUnameRel]
+    mov ecx, 5
+    rep movsb
+    lea rdi, [rsp + 3 * UTS_FIELD_SIZE]
+    lea rsi, [rel strUnameVer]
+    mov ecx, 8
+    rep movsb
+    lea rdi, [rsp + 4 * UTS_FIELD_SIZE]
+    lea rsi, [rel strUnameMach]
+    mov ecx, 6
+    rep movsb
+    lea rdi, [rsp + 5 * UTS_FIELD_SIZE]
+    lea rsi, [rel strUnameDom]
+    mov ecx, 6
+    rep movsb
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rbx
+    mov rsi, rsp
+    mov edx, UTS_SIZE
+    call userCopyToUser
+    test eax, eax
+    jnz .unameFaultPop
+    add rsp, 400
+    xor eax, eax
+    jmp .ret
+.unameFaultPop:
+    add rsp, 400
+.unameFault:
+    mov rax, -EFAULT
+    jmp .ret
+
+.getppid:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .getppidZero
+    call procGetPpid
+    cmp eax, -1
+    je .getppidZero
+    jmp .ret
+.getppidZero:
+    xor eax, eax
+    jmp .ret
+
+.setsid:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .setsidSrch
+    call procSetSid
+    cmp eax, -1
+    je .setsidSrch
+    jmp .ret
+.setsidSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
+.getsid:
+    mov esi, [r12 + REGS_RDI]
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .getsidSrch
+    test esi, esi
+    jz .getsidOwn
+    mov edi, esi
+.getsidOwn:
+    call procGetSid
+    cmp eax, -1
+    je .getsidSrch
+    jmp .ret
+.getsidSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
+; chdir(rdi = path pointer, rsi = length): resolves an absolute or relative
+; path, requires an existing directory and stores it as the working
+; directory. A slash resolves to the root.
+.chdir:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    test r13, r13
+    jz .chdirEmpty
+    sub rsp, 128
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
+    test eax, eax
+    js .chdirPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .chdirSet
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsFind
+    test eax, eax
+    js .chdirNoent
+    mov edi, eax
+    call vfsType
+    cmp eax, 1
+    jne .chdirNotdir
+.chdirSet:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .chdirSrch
+    call procGet
+    test rax, rax
+    jz .chdirSrch
+    mov r14, rax
+    lea rdi, [r14 + PROC_CWD]
+    xor eax, eax
+    mov ecx, PROC_CWD_SIZE / 8
+    cld
+    rep stosq
+    mov dword [r14 + PROC_CWDLEN], r13d
+    test r13d, r13d
+    jz .chdirDone
+    lea rdi, [r14 + PROC_CWD]
+    mov rsi, rsp
+    mov ecx, r13d
+    cld
+    rep movsb
+.chdirDone:
+    add rsp, 128
+    xor eax, eax
+    jmp .ret
+.chdirEmpty:
+    mov rax, -ENOENT
+    jmp .ret
+.chdirNoent:
+    mov rax, -ENOENT
+    jmp .chdirPopRet
+.chdirNotdir:
+    mov rax, -ENOTDIR
+    jmp .chdirPopRet
+.chdirSrch:
+    mov rax, -ESRCH
+    jmp .chdirPopRet
+.chdirPathErr:
+    movsxd rax, eax
+.chdirPopRet:
+    add rsp, 128
+    jmp .ret
+
+; getcwd(rdi = user buffer, rsi = size): copies the absolute working
+; directory as a NUL terminated string and returns its length without the
+; NUL. Root is a single slash.
+.getcwd:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .getcwdSrch
+    call procGet
+    test rax, rax
+    jz .getcwdSrch
+    mov r14, rax
+    sub rsp, 64
+    mov byte [rsp], '/'
+    mov r15d, [r14 + PROC_CWDLEN]
+    test r15d, r15d
+    jz .getcwdRoot
+    lea rdi, [rsp + 1]
+    lea rsi, [r14 + PROC_CWD]
+    mov ecx, r15d
+    cld
+    rep movsb
+    inc r15d
+    jmp .getcwdHave
+.getcwdRoot:
+    mov r15d, 1
+.getcwdHave:
+    mov byte [rsp + r15], 0
+    mov r14, r15
+    inc r14
+    cmp r13, r14
+    jb .getcwdRange
+    mov rdi, rbx
+    mov rsi, r14
+    mov rdx, r14
+    call userCheckBuffer
+    test eax, eax
+    jz .getcwdFault
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rbx
+    mov rsi, rsp
+    mov rdx, r14
+    call userCopyToUser
+    test eax, eax
+    jnz .getcwdFault
+    mov eax, r15d
+    add rsp, 64
+    jmp .ret
+.getcwdFault:
+    mov rax, -EFAULT
+    add rsp, 64
+    jmp .ret
+.getcwdRange:
+    mov rax, -ERANGE
+    add rsp, 64
+    jmp .ret
+.getcwdSrch:
+    mov rax, -ESRCH
     jmp .ret
 
 .time:
