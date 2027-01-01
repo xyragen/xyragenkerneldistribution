@@ -64,6 +64,183 @@ start:
     cmp rax, -ESPIPE
     jne .failStdFd
 
+    ; uname returns the six POSIX fields.
+    lea rdi, [rel unameBuf]
+    mov eax, SYS_UNAME
+    int 0x80
+    test rax, rax
+    jnz .failSys
+    cmp byte [rel unameBuf], 'X'
+    jne .failSys
+    cmp byte [rel unameBuf + 65], 'x'
+    jne .failSys
+    cmp byte [rel unameBuf + 4 * 65], 'x'
+    jne .failSys
+    cmp byte [rel unameBuf + 4 * 65 + 5], '4'
+    jne .failSys
+
+    ; getppid returns the parent pid, zero for a top level process.
+    xor edi, edi
+    mov eax, SYS_GETPPID
+    int 0x80
+    test rax, rax
+    jnz .failSys
+
+    ; Session ids start at the process pid, setsid keeps it, and fork
+    ; inherits it.
+    mov eax, SYS_GETPID
+    int 0x80
+    mov r12, rax
+    xor edi, edi
+    mov eax, SYS_GETSID
+    int 0x80
+    cmp rax, r12
+    jne .failSys
+    mov eax, SYS_SETSID
+    int 0x80
+    cmp rax, r12
+    jne .failSys
+    xor edi, edi
+    mov eax, SYS_GETSID
+    int 0x80
+    cmp rax, r12
+    jne .failSys
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failSys
+    jnz .sidParent
+    xor edi, edi
+    mov eax, SYS_GETSID
+    int 0x80
+    cmp rax, r12
+    jne .sidChildBad
+    xor edi, edi
+    mov eax, SYS_EXIT
+    int 0x80
+.sidChildBad:
+    mov edi, 47
+    mov eax, SYS_EXIT
+    int 0x80
+.sidParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    test rax, rax
+    jnz .failSys
+
+    ; Working directory: getcwd, chdir, relative and absolute paths.
+    lea rdi, [rel cwdBuf]
+    mov esi, 64
+    mov eax, SYS_GETCWD
+    int 0x80
+    cmp rax, 1
+    jne .failSys
+    cmp byte [rel cwdBuf], '/'
+    jne .failSys
+    lea rdi, [rel wdDirName]
+    mov esi, wdDirNameEnd - wdDirName
+    mov eax, SYS_MKDIR
+    int 0x80
+    test rax, rax
+    jnz .failSys
+    lea rdi, [rel wdDirName]
+    mov esi, wdDirNameEnd - wdDirName
+    mov eax, SYS_CHDIR
+    int 0x80
+    test rax, rax
+    jnz .failSys
+    lea rdi, [rel cwdBuf]
+    mov esi, 64
+    mov eax, SYS_GETCWD
+    int 0x80
+    cmp rax, 5
+    jne .failSys
+    cmp byte [rel cwdBuf], '/'
+    jne .failSys
+    cmp byte [rel cwdBuf + 1], 'w'
+    jne .failSys
+    cmp byte [rel cwdBuf + 4], 'r'
+    jne .failSys
+    cmp byte [rel cwdBuf + 5], 0
+    jne .failSys
+    ; Create a file with a relative path inside the new directory.
+    lea rdi, [rel wdFileRel]
+    mov esi, wdFileRelEnd - wdFileRel
+    mov edx, 1 | 2
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failSys
+    mov r13, rax
+    mov rdi, r13
+    lea rsi, [rel wdData]
+    mov edx, wdDataEnd - wdData
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, wdDataEnd - wdData
+    jne .failSys
+    mov rdi, r13
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; The same file is reachable through an absolute path.
+    lea rdi, [rel wdFileAbs]
+    mov esi, wdFileAbsEnd - wdFileAbs
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failSys
+    mov r13, rax
+    mov rdi, r13
+    lea rsi, [rel fileBuf]
+    mov edx, 8
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, wdDataEnd - wdData
+    jne .failSys
+    mov rdi, r13
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; chdir rejects a file and a missing path.
+    lea rdi, [rel wdFileRel]
+    mov esi, wdFileRelEnd - wdFileRel
+    mov eax, SYS_CHDIR
+    int 0x80
+    cmp rax, -ENOTDIR
+    jne .failSys
+    lea rdi, [rel wdMissing]
+    mov esi, wdMissingEnd - wdMissing
+    mov eax, SYS_CHDIR
+    int 0x80
+    cmp rax, -ENOENT
+    jne .failSys
+    ; Return to root and remove the test tree with absolute paths.
+    lea rdi, [rel wdRoot]
+    mov esi, 1
+    mov eax, SYS_CHDIR
+    int 0x80
+    test rax, rax
+    jnz .failSys
+    lea rdi, [rel cwdBuf]
+    mov esi, 64
+    mov eax, SYS_GETCWD
+    int 0x80
+    cmp rax, 1
+    jne .failSys
+    lea rdi, [rel wdFileAbs]
+    mov esi, wdFileAbsEnd - wdFileAbs
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failSys
+    lea rdi, [rel wdDirAbs]
+    mov esi, wdDirAbsEnd - wdDirAbs
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failSys
+
     mov eax, SYS_GETPID
     int 0x80
     test rax, rax
@@ -1118,6 +1295,9 @@ start:
     jmp .exit
 .failPipe2:
     mov edi, 26
+    jmp .exit
+.failSys:
+    mov edi, 27
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -1128,6 +1308,19 @@ msgHello: db "user: hello from ring 3", 10
 msgHelloEnd:
 msgStdout: db "user: stdout fd", 10
 msgStdoutEnd:
+wdDirName: db "wdir"
+wdDirNameEnd:
+wdDirAbs: db "/wdir"
+wdDirAbsEnd:
+wdFileRel: db "note"
+wdFileRelEnd:
+wdFileAbs: db "/wdir/note"
+wdFileAbsEnd:
+wdMissing: db "nodir"
+wdMissingEnd:
+wdRoot: db "/"
+wdData: db "cwddata"
+wdDataEnd:
 msgPipe: db "pid through pipe"
 msgPipeEnd:
 msgOk: db "user: ring 3 checks ok", 10
@@ -1169,6 +1362,8 @@ listACEnd:
 section .bss
 alignb 8
 pipeBuf: resb 32
+unameBuf: resb 400
+cwdBuf: resb 64
 pipePair: resb 8
 stdBuf: resb 16
 fileBuf: resb 32
