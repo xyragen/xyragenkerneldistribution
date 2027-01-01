@@ -14,6 +14,7 @@ import struct
 import sys
 
 SECTOR = 512
+NVME_SECTORS = 8192
 PART_LBA = 2048
 PART_SECTORS = 65536
 SPC = 4
@@ -341,6 +342,14 @@ def assemble(args):
     print("assemble: wrote %s (%d bytes)" % (args.out, total))
 
 
+def nvme(args):
+    image = bytearray(NVME_SECTORS * SECTOR)
+    image[0:8] = b"XKDNVME1"
+    with open(args.out, "wb") as f:
+        f.write(image)
+    print("nvme: wrote %s (%d bytes)" % (args.out, len(image)))
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -356,6 +365,9 @@ def main():
     a.add_argument("--stage2", required=True)
     a.add_argument("--out", required=True)
     a.set_defaults(func=assemble)
+    n = sub.add_parser("nvme")
+    n.add_argument("--out", required=True)
+    n.set_defaults(func=nvme)
     args = parser.parse_args()
     try:
         args.func(args)
