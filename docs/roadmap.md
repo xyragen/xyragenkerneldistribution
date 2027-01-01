@@ -66,9 +66,23 @@ Remaining: drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## POSIX compatibility (in progress)
 
-Done: POSIX error numbers in src/kernel/include/errno.inc and negative error returns from system calls: unknown calls return -ENOSYS, bad user pointers return -EFAULT, bad descriptors return -EBADF, and file, process, pipe and memory calls return specific error numbers such as ENOENT, EEXIST, EISDIR, ENOTEMPTY, EINVAL, EPERM, ECHILD, EAGAIN, ENOMEM, EMFILE, ENFILE, ENAMETOOLONG, ENOEXEC and E2BIG. The ring 3 demo checks these returns.
+Done: POSIX error numbers in src/kernel/include/errno.inc and negative error returns from system calls: unknown calls return -ENOSYS, bad user pointers return -EFAULT, bad descriptors return -EBADF, and file, process, pipe and memory calls return specific error numbers such as ENOENT, EEXIST, EISDIR, ENOTEMPTY, EINVAL, EPERM, ECHILD, EAGAIN, ENOMEM, EMFILE, ENFILE, ENAMETOOLONG, ENOEXEC, EPIPE and E2BIG. The ring 3 demo checks these returns.
 
-Remaining: standard file descriptors 0, 1 and 2, unified pipe descriptors, wait status encoding, argv and envp on execve, signals, file permissions and ownership, chdir and getcwd, a C library ABI and a POSIX conformance test suite.
+Done: standard descriptors 0, 1 and 2 per process: descriptor 0 is a console input end that reads end of file, descriptors 1 and 2 write to the console, the wrong direction fails with EBADF, open allocates the lowest free descriptor and lseek on a special descriptor returns ESPIPE. Descriptor entries hold packed vfs ids or special console and pipe markers, and exec keeps open descriptors.
+
+Done: reference counted POSIX pipes through the pipe2 system call (30), which writes a read descriptor and a write descriptor to a user pair. read and write on pipe descriptors block one tick while the buffer is full or empty with the other end open, return 0 at end of file after every writer closes, return -EPIPE when no reader remains and reject lseek with ESPIPE. Close and process exit drop endpoint references, and fork adds a reference for each inherited pipe end so a parent and child share the pipe.
+
+Done: POSIX wait status encoding: process exit stores the status in bits 8 to 15 and signal termination stores the signal number in bits 0 to 6. Ring 3 page faults, general protection faults, invalid instructions, divide errors and debug exceptions kill the process with SIGSEGV, SIGILL, SIGFPE or SIGTRAP. The demo checks the encoded status for normal exits, fork children, exec and signal kills.
+
+Done: uname (31) fills six 65 byte fields for sysname, nodename, release, version, machine and domain name. getppid (32), setsid (33) and getsid (34) manage parent and session ids; fork inherits the session id and a new process starts in its own session.
+
+Done: per process working directory with absolute and relative path resolution. A leading slash selects an absolute path, a relative path is joined with the working directory, chdir (35) requires an existing directory and stores it, getcwd (36) copies a NUL terminated absolute path and returns its length or ERANGE. The path based calls open, exec, mkdir, unlink, readdir, rename and stat all resolve through the same helper.
+
+Done: file permissions and ownership. Nodes store mode, uid and gid, stat reports a 24 byte record with type, size, mode, uid and gid, and creation applies the process umask to default modes 0666 for files and 0777 for directories and sets the caller as owner. chmod (37) changes modes for root or the owner, chown (38) changes owner and group for root, umask (39) returns and sets the mask, and getuid, getgid, setuid and setgid (40 to 43) manage process credentials. open checks read and write permission for non-root callers and returns EACCES.
+
+Done: kill (44) with permission and existence checks, signal 0 probing, a per process pending signal mask, and pending signal delivery when the target returns from a system call. SIGKILL and other fatal signals mark the target a zombie and wait reports the signal number.
+
+Remaining: argv and envp on execve, signal handlers, masks and interruption of blocking calls, descriptor duplication and per descriptor access flags (dup2, O_APPEND, read and write opens), directory permission checks on path traversal, a user space C library ABI and an external POSIX conformance test suite.
 
 ## Phase 9: networking (planned)
 
