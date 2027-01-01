@@ -5,8 +5,13 @@
 ; inside the process heap break range or in the stack growth range below
 ; the initial stack page allocates a zeroed page, maps it read and write
 ; with NX and returns so the faulting instruction retries. All other
-; exceptions mark the process dead with status 128 + vector and end the
-; thread through the scheduler; the kernel keeps running.
+; exceptions kill the process with a signal number and end the thread
+; through the scheduler; the kernel keeps running.
+
+%define SIGILL   4
+%define SIGTRAP  5
+%define SIGFPE   8
+%define SIGSEGV  11
 
 %include "interrupts.inc"
 %include "scheduler.inc"
@@ -15,7 +20,7 @@
 global userFault
 
 extern currentThread
-extern procExit
+extern procSignal
 extern threadExit
 extern userTestStatus
 extern procGet
@@ -94,8 +99,21 @@ userFault:
     call pmmFreePage
 .kill:
     mov eax, [r12 + REGS_VECTOR]
-    add eax, 128
-    mov ecx, eax
+    mov ecx, SIGSEGV
+    cmp eax, 0
+    jne .sigTrap
+    mov ecx, SIGFPE
+    jmp .sigReady
+.sigTrap:
+    cmp eax, 1
+    jne .sigIll
+    mov ecx, SIGTRAP
+    jmp .sigReady
+.sigIll:
+    cmp eax, 6
+    jne .sigReady
+    mov ecx, SIGILL
+.sigReady:
     mov rax, [rel currentThread]
     test rax, rax
     jz .exit
@@ -103,7 +121,7 @@ userFault:
     test edi, edi
     jz .noProc
     mov esi, ecx
-    call procExit
+    call procSignal
     jmp .exit
 .noProc:
     mov [rel userTestStatus], ecx
