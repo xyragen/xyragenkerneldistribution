@@ -33,6 +33,8 @@
 %define SYS_RENAME              25
 %define SYS_SETPGID             26
 %define SYS_GETPGID             27
+%define SYS_STAT                28
+%define SYS_SEEK                29
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000

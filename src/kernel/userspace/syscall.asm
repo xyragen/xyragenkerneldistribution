@@ -57,6 +57,7 @@ extern vfsTruncate
 extern vfsRead
 extern vfsWrite
 extern vfsSize
+extern vfsStat
 extern kmalloc
 extern kfree
 extern pagingLevel
@@ -150,6 +151,10 @@ syscallDispatch:
     je .setpgid
     cmp rax, SYS_GETPGID
     je .getpgid
+    cmp rax, SYS_STAT
+    je .stat
+    cmp rax, SYS_SEEK
+    je .seek
     mov rax, -1
     jmp .ret
 
@@ -1033,6 +1038,90 @@ syscallDispatch:
     call procDropCaps
     jmp .ret
 .capsBad:
+    mov rax, -1
+    jmp .ret
+
+; stat(rdi = path pointer, rsi = path length, rdx = user buffer): fills a
+; 16 byte record with the node type and size and returns 0 or -1.
+.stat:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .statBad
+    test r13, r13
+    jz .statBad
+    mov rdi, r14
+    mov esi, 16
+    mov edx, 16
+    call userCheckBuffer
+    test eax, eax
+    jz .statBad
+    sub rsp, 80
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .statBadPop
+    mov qword [rsp + 64], 0
+    mov qword [rsp + 72], 0
+    mov rdi, rsp
+    mov esi, r13d
+    lea rdx, [rsp + 64]
+    call vfsStat
+    test eax, eax
+    jnz .statBadPop
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, r14
+    lea rsi, [rsp + 64]
+    mov edx, 16
+    call userCopyToUser
+    test eax, eax
+    jnz .statBadPop
+    xor eax, eax
+    add rsp, 80
+    jmp .ret
+.statBadPop:
+    add rsp, 80
+.statBad:
+    mov rax, -1
+    jmp .ret
+
+; seek(rdi = fd, rsi = offset): sets the open file offset and returns it,
+; or -1 for a bad descriptor, a negative offset or an offset above 8192.
+.seek:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    cmp rbx, PROC_FD_COUNT
+    jae .seekBad
+    test r13, r13
+    js .seekBad
+    cmp r13, RAMFS_FILE_MAX
+    ja .seekBad
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .seekBad
+    call procGet
+    test rax, rax
+    jz .seekBad
+    mov rcx, rax
+    mov r8d, ebx
+    imul r8, r8, PROC_FD_SIZE
+    cmp dword [rcx + r8 + PROC_FDS], 0
+    je .seekBad
+    mov [rcx + r8 + PROC_FDS + 4], r13d
+    mov rax, r13
+    jmp .ret
+.seekBad:
     mov rax, -1
     jmp .ret
 

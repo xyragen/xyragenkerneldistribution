@@ -20,6 +20,7 @@ global vfsRead
 global vfsWrite
 global vfsSize
 global vfsType
+global vfsStat
 
 %define NODE_NAME       0
 %define NODE_NAMELEN    48
@@ -728,5 +729,29 @@ vfsRename:
     pop r13
     pop r12
     pop rbp
+    pop rbx
+    ret
+
+; vfsStat(rdi = path, esi = length, rdx = out buffer) -> eax = 0 ok, -1 bad
+; path. Writes the node type at [rdx] and the size at [rdx + 4].
+vfsStat:
+    push rbx
+    mov rbx, rdx
+    call vfsFind
+    cmp eax, -1
+    je .bad
+    mov edi, eax
+    call vfsNode
+    test rax, rax
+    jz .bad
+    mov ecx, [rax + NODE_TYPE]
+    mov [rbx], ecx
+    mov ecx, [rax + NODE_SIZE]
+    mov [rbx + 4], ecx
+    xor eax, eax
+    jmp .out
+.bad:
+    mov eax, -1
+.out:
     pop rbx
     ret

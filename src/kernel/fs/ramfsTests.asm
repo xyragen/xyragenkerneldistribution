@@ -7,6 +7,7 @@
 global runFsTests
 global runFsDirTests
 global runFsListTests
+global runFsStatTests
 
 extern testPass
 extern testFail
@@ -17,6 +18,8 @@ extern vfsMkdir
 extern vfsUnlink
 extern vfsReaddir
 extern vfsRename
+extern vfsStat
+extern vfsWrite
 extern vfsTruncate
 extern vfsRead
 extern vfsWrite
@@ -517,6 +520,92 @@ runFsListTests:
     call vfsInit
     lea rdi, [rel nameList]
     lea rsi, [rel reasonList]
+    call testFail
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+section .rodata
+nameStat: db "ramfs stat", 0
+reasonStat: db "stat type, size, missing path or empty path check failed", 0
+statDirName: db "sd"
+statFileName: db "sd/f"
+statMissing: db "sd/x"
+statData: db "abc"
+
+section .bss
+alignb 8
+statOut: resb 16
+
+section .text
+
+; Stat tests: directory type and zero size, file type and written size, a
+; missing path reject and an empty path reject.
+runFsStatTests:
+    push rbx
+    push r12
+    push r13
+    call vfsInit
+    lea rdi, [rel statDirName]
+    mov esi, 2
+    call vfsMkdir
+    test eax, eax
+    js .fail
+    lea rdi, [rel statFileName]
+    mov esi, 4
+    call vfsCreate
+    test eax, eax
+    js .fail
+    mov r12d, eax
+    mov edi, r12d
+    xor esi, esi
+    lea rdx, [rel statData]
+    mov ecx, 3
+    call vfsWrite
+    cmp eax, 3
+    jne .fail
+    lea rdi, [rel statDirName]
+    mov esi, 2
+    lea rdx, [rel statOut]
+    call vfsStat
+    test eax, eax
+    jnz .fail
+    cmp dword [rel statOut], 1
+    jne .fail
+    cmp dword [rel statOut + 4], 0
+    jne .fail
+    lea rdi, [rel statFileName]
+    mov esi, 4
+    lea rdx, [rel statOut]
+    call vfsStat
+    test eax, eax
+    jnz .fail
+    cmp dword [rel statOut], 0
+    jne .fail
+    cmp dword [rel statOut + 4], 3
+    jne .fail
+    lea rdi, [rel statMissing]
+    mov esi, 4
+    lea rdx, [rel statOut]
+    call vfsStat
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel statDirName]
+    xor esi, esi
+    lea rdx, [rel statOut]
+    call vfsStat
+    cmp eax, -1
+    jne .fail
+    call vfsInit
+    lea rdi, [rel nameStat]
+    call testPass
+    jmp .out
+.fail:
+    call vfsInit
+    lea rdi, [rel nameStat]
+    lea rsi, [rel reasonStat]
     call testFail
 .out:
     pop r13

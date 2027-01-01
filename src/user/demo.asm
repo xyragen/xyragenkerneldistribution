@@ -359,6 +359,67 @@ start:
     test rax, rax
     jnz .failFile
 
+    ; stat and lseek on a ramfs file.
+    lea rdi, [rel fileName]
+    mov esi, fileNameEnd - fileName
+    lea rdx, [rel statBuf]
+    mov eax, SYS_STAT
+    int 0x80
+    test rax, rax
+    jnz .failStat
+    cmp dword [rel statBuf], 0
+    jne .failStat
+    cmp dword [rel statBuf + 4], fileDataEnd - fileData
+    jne .failStat
+    lea rdi, [rel ghostName]
+    mov esi, ghostNameEnd - ghostName
+    lea rdx, [rel statBuf]
+    mov eax, SYS_STAT
+    int 0x80
+    cmp rax, -1
+    jne .failStat
+    lea rdi, [rel fileName]
+    mov esi, fileNameEnd - fileName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failStat
+    mov r15, rax
+    mov rdi, r15
+    mov esi, 6
+    mov eax, SYS_SEEK
+    int 0x80
+    cmp rax, 6
+    jne .failStat
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 5
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 5
+    jne .failStat
+    lea rsi, [rel seekData]
+    lea rdi, [rel fileBuf]
+    mov ecx, 5
+.seekCmp:
+    mov al, [rsi]
+    cmp al, [rdi]
+    jne .failStat
+    inc rsi
+    inc rdi
+    dec ecx
+    jnz .seekCmp
+    mov rdi, r15
+    mov esi, 9000
+    mov eax, SYS_SEEK
+    int 0x80
+    cmp rax, -1
+    jne .failStat
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+
     ; Directories: mkdir, a file inside, missing parent reject, unlink.
     lea rdi, [rel dirName]
     mov esi, dirNameEnd - dirName
@@ -827,6 +888,9 @@ start:
     jmp .exit
 .failGroups:
     mov edi, 21
+    jmp .exit
+.failStat:
+    mov edi, 22
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -843,6 +907,9 @@ fileName: db "demo.txt"
 fileNameEnd:
 fileData: db "hello ramfs"
 fileDataEnd:
+ghostName: db "ghost"
+ghostNameEnd:
+seekData: db "ramfs"
 execFileName: db "exec.elf"
 execFileNameEnd:
 badExecName: db "missing.elf"
@@ -876,3 +943,4 @@ pipeBuf: resb 32
 fileBuf: resb 32
 listBuf: resb 8
 inheritBuf: resb 8
+statBuf: resb 16
