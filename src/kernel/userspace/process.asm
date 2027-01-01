@@ -11,8 +11,10 @@ global procInit
 global procGet
 global procCreate
 global procExit
+global procSignal
 global procWait
 global procRemove
+global procClosePipes
 global procGetCaps
 global procSetCaps
 global procDropCaps
@@ -25,6 +27,8 @@ extern userSpaceDestroy
 extern userTestStatus
 extern threadSleep
 extern pipeCloseOwner
+extern pipeRef
+extern pipeRelease
 
 section .bss
 alignb 16
@@ -110,6 +114,10 @@ procCreate:
     mov rcx, USER_HEAP_BASE
     mov [rbx + PROC_BREAK], rcx
     mov [rbx + PROC_PGID], eax
+    ; Standard descriptors 0, 1 and 2 start as console ends.
+    mov dword [rbx + PROC_FDS], FD_SPECIAL | FD_CONSOLE | 0
+    mov dword [rbx + PROC_FDS + PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
+    mov dword [rbx + PROC_FDS + 2 * PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
     jmp .out
 .fail:
     mov eax, -1
@@ -130,8 +138,9 @@ procRemove:
 .done:
     ret
 
-; procExit(rdi = pid, esi = status): marks the process a zombie. A process
-; with parent 0 reports its status through userTestStatus and frees its slot.
+; procExit(rdi = pid, esi = status): marks the process a zombie with the
+; exit status encoded in bits 8 to 15. A process with parent 0 reports its
+; status through userTestStatus and frees its slot.
 procExit:
     push rbx
     push r12
@@ -140,15 +149,88 @@ procExit:
     test rax, rax
     jz .out
     mov rbx, rax
+    and esi, 0xFF
+    shl esi, 8
     mov [rbx + PROC_EXIT], esi
     mov dword [rbx + PROC_STATE], PROC_STATE_ZOMBIE
+    mov edi, r12d
+    call procClosePipes
     mov edi, r12d
     call pipeCloseOwner
     cmp dword [rbx + PROC_PARENT], 0
     jne .out
+    mov esi, [rbx + PROC_EXIT]
     mov [rel userTestStatus], esi
     mov dword [rbx + PROC_STATE], PROC_STATE_FREE
 .out:
+    pop r12
+    pop rbx
+    ret
+
+; procSignal(rdi = pid, esi = signal): marks the process a zombie killed by
+; a signal. The signal number sits in bits 0 to 6 of the wait status.
+procSignal:
+    push rbx
+    push r12
+    mov r12d, edi
+    call procGet
+    test rax, rax
+    jz .out
+    mov rbx, rax
+    and esi, 0x7F
+    mov [rbx + PROC_EXIT], esi
+    mov dword [rbx + PROC_STATE], PROC_STATE_ZOMBIE
+    mov edi, r12d
+    call procClosePipes
+    mov edi, r12d
+    call pipeCloseOwner
+    cmp dword [rbx + PROC_PARENT], 0
+    jne .out
+    mov esi, [rbx + PROC_EXIT]
+    mov [rel userTestStatus], esi
+    mov dword [rbx + PROC_STATE], PROC_STATE_FREE
+.out:
+    pop r12
+    pop rbx
+    ret
+
+; procClosePipes(rdi = pid): releases the pipe descriptors held by the
+; process and clears those descriptor slots.
+procClosePipes:
+    push rbx
+    push r12
+    push r13
+    mov r12d, edi
+    call procGet
+    test rax, rax
+    jz .out
+    mov rbx, rax
+    xor r13d, r13d
+.loop:
+    cmp r13d, PROC_FD_COUNT
+    jae .out
+    mov eax, r13d
+    imul eax, eax, PROC_FD_SIZE
+    lea rcx, [rbx + rax + PROC_FDS]
+    mov eax, [rcx]
+    test eax, FD_SPECIAL | FD_PIPE
+    cmp eax, FD_SPECIAL | FD_PIPE
+    jb .next
+    mov edi, eax
+    and edi, FD_KIND_MASK
+    xor esi, esi
+    test eax, FD_PIPE_WRITE
+    jz .release
+    mov esi, 1
+.release:
+    mov dword [rcx], 0
+    mov dword [rcx + 4], 0
+    call pipeRelease
+.next:
+    inc r13d
+    jmp .loop
+.out:
+    pop r13
     pop r12
     pop rbx
     ret
@@ -199,6 +281,8 @@ procCopyFds:
     push rbx
     push r12
     push r13
+    push r14
+    push r15
     mov r12d, edi
     mov r13d, esi
     call procGet
@@ -214,11 +298,38 @@ procCopyFds:
     mov ecx, PROC_FD_COUNT
     cld
     rep movsq
+    ; Each inherited pipe end adds a reference to its pipe.
+    xor r14d, r14d
+.refLoop:
+    cmp r14d, PROC_FD_COUNT
+    jae .ok
+    mov eax, r14d
+    imul eax, eax, PROC_FD_SIZE
+    lea rcx, [rbx + rax + PROC_FDS]
+    mov eax, [rcx]
+    mov edx, eax
+    and edx, FD_SPECIAL | FD_PIPE
+    cmp edx, FD_SPECIAL | FD_PIPE
+    jne .refNext
+    mov edi, eax
+    and edi, FD_KIND_MASK
+    xor esi, esi
+    test eax, FD_PIPE_WRITE
+    jz .refCall
+    mov esi, 1
+.refCall:
+    call pipeRef
+.refNext:
+    inc r14d
+    jmp .refLoop
+.ok:
     xor eax, eax
     jmp .out
 .bad:
     mov eax, -1
 .out:
+    pop r15
+    pop r14
     pop r13
     pop r12
     pop rbx
