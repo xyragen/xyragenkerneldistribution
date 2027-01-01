@@ -8,6 +8,7 @@
 
 %define O_CREATE        1
 %define O_TRUNC         2
+%define O_FLAG_MASK     (O_CREATE | O_TRUNC)
 
 %define RAMFS_MAX_FILES 16
 %define RAMFS_NAME_MAX  48

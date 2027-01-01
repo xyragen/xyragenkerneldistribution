@@ -34,7 +34,7 @@ Done: Kconfig style configuration tool with defconfig, menuconfig, olddefconfig,
 
 Done: per process capability model, with a capability mask in each process entry, inheritance on fork, a caps system call that can only drop bits, and the hwid system call passing the calling process mask to the privacy engine.
 
-Remaining: hardware access firewall, device binding rules, and query hooks in the SMBIOS, ACPI, CPUID and MSR paths.
+Remaining: hardware access firewall, privacy gating of device binding, and query hooks in the SMBIOS, ACPI, CPUID and MSR paths.
 
 ## Phase 7: userspace and system calls (core done)
 
@@ -50,9 +50,11 @@ Remaining: page reclaim.
 
 Done: PCI configuration space reads through ports 0xCF8 and 0xCFC with bounds checks, bus scan with multifunction handling, and a privacy gated vendor and device read for PCI identifiers; a ramfs in-memory file system with paths up to 48 bytes, files and directories, create, mkdir, lookup, unlink, write, read, truncate and size (files up to 8192 bytes), 8 open file slots per process and open, close, read, write, mkdir and unlink file system calls, with kernel and ring 3 tests under BIOS, UEFI and 5 level paging. Directories require an existing parent, an open of a directory is rejected, and a non-empty directory cannot be unlinked.
 
-Done: readdir and rename, at the kernel layer and as system calls, plus stat and seek calls for file type, size and descriptor offset, an AHCI SATA block driver with controller and port setup, IDENTIFY and polled READ DMA sector reads through pciConfigWrite32, and a read only FAT16 driver with 8.3 path lookup, cluster chains and partial file reads. readdir lists direct children by index and returns the name length, 0 at the end or -1, and a zero path length lists the implicit root. Paths reject a leading slash and a trailing slash, new nodes have zeroed data so write gaps read as zero, rename rejects a missing source, an existing target, a missing new parent and a directory moved inside itself, and rewrites child paths when a directory is renamed.
+Done: readdir and rename, at the kernel layer and as system calls, plus stat and seek calls for file type, size and descriptor offset, an AHCI SATA block driver with controller and port setup, IDENTIFY and polled READ DMA sector reads through pciConfigWrite32, and a read only FAT16 driver with 8.3 path lookup, cluster chains and partial file reads. readdir lists direct children by index and returns the name length, 0 at the end or -1, and a zero path length lists the implicit root. Paths reject a leading slash and a trailing slash, new nodes have zeroed data so write gaps read as zero, open descriptors carry a 16 bit node generation tag so unlink and slot reuse cannot alias an open file, read and write descriptor calls clamp transfers to their 1024 byte buffer, rename rejects a missing source, an existing target, a missing new parent and a directory moved inside itself, and rewrites child paths when a directory is renamed.
 
-Remaining: mount points, a general virtual filesystem layer, PCI device registry and driver binding rules, NVMe, storage writes, long file name support, FAT32, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
+Done: a PCI device registry of up to 64 functions with bus, slot, function, ids, class code, BAR0, IRQ line and driver id, a scan of all buses and the multifunction bit, class lookup and driver binding rules that bind the AHCI controller.
+
+Remaining: mount points, a general virtual filesystem layer, privacy gated driver binding, NVMe, storage writes, long file name support, FAT32, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 

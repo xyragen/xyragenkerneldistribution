@@ -45,6 +45,7 @@ extern runFsTests
 extern runFsDirTests
 extern runFsListTests
 extern runFsStatTests
+extern runFsGenTests
 extern runRtcTests
 extern runPrivacyTests
 extern runUserTests
@@ -59,6 +60,9 @@ extern runHeapTests
 extern runInterruptTests
 extern runSpinlockTests
 extern pciScanBus
+extern pciRegistryInit
+extern pciRegistryScan
+extern pciBindDrivers
 extern ahciInit
 extern fat16Init
 extern runPciTests
@@ -261,6 +265,9 @@ kernelMain:
     call kprintDec
     mov edi, 10
     call consolePutChar
+    call pciRegistryInit
+    call pciRegistryScan
+    call pciBindDrivers
     call ahciInit
     call fat16Init
 %endif
@@ -270,6 +277,7 @@ kernelMain:
     call runFsDirTests
     call runFsListTests
     call runFsStatTests
+    call runFsGenTests
     call runCpuTests
     call runE820Tests
     call runPmmTests

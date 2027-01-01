@@ -48,6 +48,8 @@ extern procSetPgid
 extern procCopyPgid
 extern vfsFind
 extern vfsCreate
+extern vfsPackId
+extern vfsCheckFd
 extern vfsMkdir
 extern vfsUnlink
 extern vfsReaddir
@@ -466,6 +468,11 @@ syscallDispatch:
     jz .openBad
     test r13, r13
     jz .openBad
+    mov rax, r14
+    shr rax, 32
+    jnz .openBad
+    test r14d, ~O_FLAG_MASK
+    jnz .openBad
     sub rsp, 64
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -517,7 +524,17 @@ syscallDispatch:
     inc edx
     jmp .fdScan
 .fdFound:
-    mov [rcx + r8 + PROC_FDS], ebx
+    push rcx
+    push r8
+    push rdx
+    mov edi, ebx
+    call vfsPackId
+    pop rdx
+    pop r8
+    pop rcx
+    test eax, eax
+    js .openBadPop
+    mov [rcx + r8 + PROC_FDS], eax
     mov dword [rcx + r8 + PROC_FDS + 4], 0
     mov eax, edx
     add rsp, 64
@@ -561,6 +578,10 @@ syscallDispatch:
     call userCheckBuffer
     test eax, eax
     jz .readBad
+    cmp r14, SYS_IO_BUF
+    jbe .readLenOk
+    mov r14d, SYS_IO_BUF
+.readLenOk:
     cmp ebx, PROC_FD_COUNT
     jae .readBad
     mov rax, [rel currentThread]
@@ -577,7 +598,12 @@ syscallDispatch:
     mov edi, [r15]
     test edi, edi
     jz .readBad
-    sub rsp, 1024
+    call vfsCheckFd
+    test eax, eax
+    js .readBad
+    mov ebx, eax
+    sub rsp, SYS_IO_BUF
+    mov edi, ebx
     mov esi, [r15 + 4]
     mov rdx, rsp
     mov ecx, r14d
@@ -597,14 +623,14 @@ syscallDispatch:
     test eax, eax
     jnz .readBadPop
     mov eax, r14d
-    add rsp, 1024
+    add rsp, SYS_IO_BUF
     jmp .ret
 .readZero:
     xor eax, eax
-    add rsp, 1024
+    add rsp, SYS_IO_BUF
     jmp .ret
 .readBadPop:
-    add rsp, 1024
+    add rsp, SYS_IO_BUF
 .readBad:
     mov rax, -1
     jmp .ret
@@ -619,6 +645,10 @@ syscallDispatch:
     call userCheckBuffer
     test eax, eax
     jz .writeFdBad
+    cmp r14, SYS_IO_BUF
+    jbe .writeFdLenOk
+    mov r14d, SYS_IO_BUF
+.writeFdLenOk:
     cmp ebx, PROC_FD_COUNT
     jae .writeFdBad
     mov rax, [rel currentThread]
@@ -635,7 +665,11 @@ syscallDispatch:
     mov edi, [r15]
     test edi, edi
     jz .writeFdBad
-    sub rsp, 1024
+    call vfsCheckFd
+    test eax, eax
+    js .writeFdBad
+    mov ebx, eax
+    sub rsp, SYS_IO_BUF
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     mov rdi, rsp
@@ -644,7 +678,7 @@ syscallDispatch:
     call userCopyFromUser
     test eax, eax
     jnz .writeFdBadPop
-    mov edi, [r15]
+    mov edi, ebx
     mov esi, [r15 + 4]
     mov rdx, rsp
     mov ecx, r14d
@@ -652,10 +686,10 @@ syscallDispatch:
     test eax, eax
     js .writeFdBadPop
     add [r15 + 4], eax
-    add rsp, 1024
+    add rsp, SYS_IO_BUF
     jmp .ret
 .writeFdBadPop:
-    add rsp, 1024
+    add rsp, SYS_IO_BUF
 .writeFdBad:
     mov rax, -1
     jmp .ret
@@ -753,7 +787,7 @@ syscallDispatch:
     mov [rax + PROC_BREAK], rcx
     lea rdi, [rax + PROC_FDS]
     xor eax, eax
-    mov ecx, PROC_FD_COUNT
+    mov ecx, (PROC_FD_COUNT * PROC_FD_SIZE) / 8
     cld
     rep stosq
 
@@ -880,12 +914,15 @@ syscallDispatch:
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
     mov r15, [r12 + REGS_RCX]
+    test r13, r13
+    jz .rdPathOk
     mov rdi, rbx
     mov rsi, r13
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
     jz .rdBad
+.rdPathOk:
     mov rbp, [r12 + REGS_R8]
     test rbp, rbp
     jz .rdBad
@@ -901,6 +938,8 @@ syscallDispatch:
     test eax, eax
     jz .rdBad
     sub rsp, 128
+    test r13, r13
+    jz .rdNoPath
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     mov rdi, rsp
@@ -909,6 +948,7 @@ syscallDispatch:
     call userCopyFromUser
     test eax, eax
     jnz .rdBadPop
+.rdNoPath:
     mov rdi, rsp
     mov esi, r13d
     mov edx, r14d
@@ -1111,12 +1151,18 @@ syscallDispatch:
     call procGet
     test rax, rax
     jz .seekBad
-    mov rcx, rax
+    mov r15, rax
     mov r8d, ebx
     imul r8, r8, PROC_FD_SIZE
-    cmp dword [rcx + r8 + PROC_FDS], 0
-    je .seekBad
-    mov [rcx + r8 + PROC_FDS + 4], r13d
+    mov edi, [r15 + r8 + PROC_FDS]
+    test edi, edi
+    jz .seekBad
+    call vfsCheckFd
+    test eax, eax
+    js .seekBad
+    mov r8d, ebx
+    imul r8, r8, PROC_FD_SIZE
+    mov [r15 + r8 + PROC_FDS + 4], r13d
     mov rax, r13
     jmp .ret
 .seekBad:

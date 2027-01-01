@@ -46,7 +46,8 @@
 %define USER_STACK_BASE         (USER_BASE + USER_STACK_OFFSET)
 %define USER_WRITE_MAX          4096
 %define USER_PIPE_MAX           512
-%define SYS_IO_MAX              1024
+%define SYS_IO_BUF              1024
+%define SYS_IO_MAX              SYS_IO_BUF
 %define EXEC_MAX_IMAGE          16384
 
 %define MAX_PROCESSES           32

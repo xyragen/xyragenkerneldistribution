@@ -8,6 +8,7 @@ global runFsTests
 global runFsDirTests
 global runFsListTests
 global runFsStatTests
+global runFsGenTests
 
 extern testPass
 extern testFail
@@ -25,6 +26,8 @@ extern vfsRead
 extern vfsWrite
 extern vfsSize
 extern vfsType
+extern vfsPackId
+extern vfsCheckFd
 
 section .rodata
 nameRamfs: db "ramfs files", 0
@@ -635,6 +638,95 @@ runFsListTests:
     call testFail
 .out:
     pop r13
+    pop r12
+    pop rbx
+    ret
+
+section .rodata
+nameGen: db "ramfs fd generation", 0
+reasonGen: db "fd generation check accepted a reused or bad node", 0
+genNameA: db "g1"
+genNameB: db "g2"
+
+section .bss
+alignb 4
+genOldFd: resd 1
+genNewFd: resd 1
+
+section .text
+
+; Generation tag tests: a packed descriptor resolves to its node, becomes
+; invalid after unlink, and stays invalid after the slot is reused.
+runFsGenTests:
+    push rbx
+    push r12
+    call vfsInit
+    lea rdi, [rel genNameA]
+    mov esi, 2
+    call vfsCreate
+    test eax, eax
+    js .fail
+    mov r12d, eax
+    mov edi, eax
+    call vfsPackId
+    test eax, eax
+    jz .fail
+    cmp eax, -1
+    je .fail
+    mov [rel genOldFd], eax
+    mov edi, eax
+    call vfsCheckFd
+    cmp eax, r12d
+    jne .fail
+    lea rdi, [rel genNameA]
+    mov esi, 2
+    call vfsUnlink
+    test eax, eax
+    jnz .fail
+    mov edi, [rel genOldFd]
+    call vfsCheckFd
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel genNameB]
+    mov esi, 2
+    call vfsCreate
+    test eax, eax
+    js .fail
+    cmp eax, r12d
+    jne .fail
+    mov edi, eax
+    call vfsPackId
+    test eax, eax
+    jz .fail
+    cmp eax, -1
+    je .fail
+    mov [rel genNewFd], eax
+    mov edi, [rel genOldFd]
+    call vfsCheckFd
+    cmp eax, -1
+    jne .fail
+    mov edi, [rel genNewFd]
+    call vfsCheckFd
+    cmp eax, r12d
+    jne .fail
+    xor edi, edi
+    call vfsCheckFd
+    cmp eax, -1
+    jne .fail
+    mov edi, 0x00010000
+    call vfsCheckFd
+    cmp eax, -1
+    jne .fail
+    call vfsInit
+    lea rdi, [rel nameGen]
+    call testPass
+    jmp .out
+.fail:
+    call vfsInit
+    lea rdi, [rel nameGen]
+    lea rsi, [rel reasonGen]
+    call testFail
+.out:
     pop r12
     pop rbx
     ret

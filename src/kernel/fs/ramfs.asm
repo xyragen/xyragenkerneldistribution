@@ -21,14 +21,17 @@ global vfsWrite
 global vfsSize
 global vfsType
 global vfsStat
+global vfsPackId
+global vfsCheckFd
 
 %define NODE_NAME       0
 %define NODE_NAMELEN    48
 %define NODE_SIZE       52
-%define NODE_USED       56
-%define NODE_TYPE       60
-%define NODE_DATA       64
-%define NODE_STRIDE     8256
+%define NODE_GEN        56
+%define NODE_USED       60
+%define NODE_TYPE       64
+%define NODE_DATA       68
+%define NODE_STRIDE     8260
 
 %define NODE_TYPE_FILE  0
 %define NODE_TYPE_DIR   1
@@ -36,6 +39,7 @@ global vfsStat
 section .bss
 alignb 16
 vfsNodes: resb RAMFS_MAX_FILES * NODE_STRIDE
+vfsGen: resd 1
 
 section .text
 
@@ -48,6 +52,7 @@ vfsInit:
     xor eax, eax
     mov ecx, (RAMFS_MAX_FILES * NODE_STRIDE) / 8
     rep stosq
+    mov dword [rel vfsGen], 0
     pop rax
     pop rcx
     pop rdi
@@ -67,6 +72,55 @@ vfsNode:
     ret
 .bad:
     xor eax, eax
+    ret
+
+; vfsPackId(edi = node id) -> eax = node id in the low 16 bits and the
+; node generation in the high 16 bits, or -1 for a bad id.
+vfsPackId:
+    push rbx
+    mov ebx, edi
+    and ebx, 0xFFFF
+    mov edi, ebx
+    call vfsNode
+    test rax, rax
+    jz .bad
+    mov eax, [rax + NODE_GEN]
+    and eax, 0xFFFF
+    test eax, eax
+    jz .bad
+    shl eax, 16
+    or eax, ebx
+    pop rbx
+    ret
+.bad:
+    mov eax, -1
+    pop rbx
+    ret
+
+; vfsCheckFd(edi = packed fd word) -> eax = node id, or -1 when the node is
+; free or its slot was reused with a new generation.
+vfsCheckFd:
+    push rbx
+    push r12
+    mov ebx, edi
+    mov r12d, edi
+    shr r12d, 16
+    and ebx, 0xFFFF
+    test ebx, ebx
+    jz .bad
+    mov edi, ebx
+    call vfsNode
+    test rax, rax
+    jz .bad
+    cmp [rax + NODE_GEN], r12d
+    jne .bad
+    mov eax, ebx
+    jmp .out
+.bad:
+    mov eax, -1
+.out:
+    pop r12
+    pop rbx
     ret
 
 ; vfsFind(rdi = path, esi = length) -> eax = id 1..16, or -1.
@@ -216,6 +270,14 @@ vfsCreateNode:
     inc ecx
     jmp .copy
 .copied:
+    mov eax, [rel vfsGen]
+    inc eax
+    and eax, 0xFFFF
+    jnz .genOk
+    inc eax
+.genOk:
+    mov [rel vfsGen], eax
+    mov [rbx + NODE_GEN], eax
     mov [rbx + NODE_NAMELEN], r13d
     mov dword [rbx + NODE_SIZE], 0
     mov dword [rbx + NODE_USED], 1
