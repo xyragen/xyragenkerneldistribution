@@ -241,6 +241,208 @@ start:
     test rax, rax
     jnz .failSys
 
+    ; Permissions and ownership: creation mode from umask, chmod, chown,
+    ; setuid and access checks for a non-root process.
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    mov edx, 1 | 2
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failPerm
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    lea rdx, [rel statBuf]
+    mov eax, SYS_STAT
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+    cmp dword [rel statBuf + 8], 0x1A4
+    jne .failPerm
+    cmp dword [rel statBuf + 12], 0
+    jne .failPerm
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    mov edx, 0x180
+    mov eax, SYS_CHMOD
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    lea rdx, [rel statBuf]
+    mov eax, SYS_STAT
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+    cmp dword [rel statBuf + 8], 0x180
+    jne .failPerm
+    mov edi, 0x3F
+    mov eax, SYS_UMASK
+    int 0x80
+    cmp rax, 0x12
+    jne .failPerm
+    lea rdi, [rel umaskName]
+    mov esi, umaskNameEnd - umaskName
+    mov edx, 1 | 2
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failPerm
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel umaskName]
+    mov esi, umaskNameEnd - umaskName
+    lea rdx, [rel statBuf]
+    mov eax, SYS_STAT
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+    cmp dword [rel statBuf + 8], 0x180
+    jne .failPerm
+    mov edi, 0x12
+    mov eax, SYS_UMASK
+    int 0x80
+    cmp rax, 0x3F
+    jne .failPerm
+    lea rdi, [rel umaskName]
+    mov esi, umaskNameEnd - umaskName
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+    ; A non-root child may not read or change a root owned 0600 file.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failPerm
+    jnz .permDenyParent
+    mov edi, 1000
+    mov eax, SYS_SETGID
+    int 0x80
+    test rax, rax
+    jnz .permDenyChildBad
+    mov edi, 1000
+    mov eax, SYS_SETUID
+    int 0x80
+    test rax, rax
+    jnz .permDenyChildBad
+    mov eax, SYS_GETUID
+    int 0x80
+    cmp rax, 1000
+    jne .permDenyChildBad
+    mov eax, SYS_GETGID
+    int 0x80
+    cmp rax, 1000
+    jne .permDenyChildBad
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -EACCES
+    jne .permDenyChildBad
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    mov edx, 0x1A4
+    mov eax, SYS_CHMOD
+    int 0x80
+    cmp rax, -EPERM
+    jne .permDenyChildBad
+    mov edi, 0
+    mov eax, SYS_SETUID
+    int 0x80
+    cmp rax, -EPERM
+    jne .permDenyChildBad
+    mov edi, 48
+    mov eax, SYS_EXIT
+    int 0x80
+.permDenyChildBad:
+    mov edi, 49
+    mov eax, SYS_EXIT
+    int 0x80
+.permDenyParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 48 << 8
+    jne .failPerm
+    ; chown to uid and gid 1000 passes ownership and access to the child.
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    mov edx, 1000
+    mov ecx, 1000
+    mov eax, SYS_CHOWN
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    lea rdx, [rel statBuf]
+    mov eax, SYS_STAT
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+    cmp dword [rel statBuf + 12], 1000
+    jne .failPerm
+    cmp dword [rel statBuf + 16], 1000
+    jne .failPerm
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failPerm
+    jnz .permAllowParent
+    mov edi, 1000
+    mov eax, SYS_SETGID
+    int 0x80
+    test rax, rax
+    jnz .permAllowChildBad
+    mov edi, 1000
+    mov eax, SYS_SETUID
+    int 0x80
+    test rax, rax
+    jnz .permAllowChildBad
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .permAllowChildBad
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    mov edx, 0x1A4
+    mov eax, SYS_CHMOD
+    int 0x80
+    test rax, rax
+    jnz .permAllowChildBad
+    mov edi, 50
+    mov eax, SYS_EXIT
+    int 0x80
+.permAllowChildBad:
+    mov edi, 51
+    mov eax, SYS_EXIT
+    int 0x80
+.permAllowParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 50 << 8
+    jne .failPerm
+    lea rdi, [rel permName]
+    mov esi, permNameEnd - permName
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failPerm
+
     mov eax, SYS_GETPID
     int 0x80
     test rax, rax
@@ -1298,6 +1500,9 @@ start:
     jmp .exit
 .failSys:
     mov edi, 27
+    jmp .exit
+.failPerm:
+    mov edi, 28
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -1321,6 +1526,10 @@ wdMissingEnd:
 wdRoot: db "/"
 wdData: db "cwddata"
 wdDataEnd:
+permName: db "permf"
+permNameEnd:
+umaskName: db "umaskf"
+umaskNameEnd:
 msgPipe: db "pid through pipe"
 msgPipeEnd:
 msgOk: db "user: ring 3 checks ok", 10
@@ -1369,4 +1578,4 @@ stdBuf: resb 16
 fileBuf: resb 32
 listBuf: resb 8
 inheritBuf: resb 8
-statBuf: resb 16
+statBuf: resb 24
