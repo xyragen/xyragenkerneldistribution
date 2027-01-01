@@ -167,7 +167,7 @@ start:
     ; Create a file with a relative path inside the new directory.
     lea rdi, [rel wdFileRel]
     mov esi, wdFileRelEnd - wdFileRel
-    mov edx, 1 | 2
+    mov edx, 1 | 2 | 0x100
     mov eax, SYS_OPEN
     int 0x80
     test rax, rax
@@ -974,7 +974,7 @@ start:
     ; Ramfs: create and truncate a file, write it, close, reopen and read.
     lea rdi, [rel fileName]
     mov esi, fileNameEnd - fileName
-    mov edx, 1 | 2
+    mov edx, 1 | 2 | 0x100
     mov eax, SYS_OPEN
     int 0x80
     test rax, rax
@@ -1112,7 +1112,7 @@ start:
     jne .failDir
     lea rdi, [rel nestedName]
     mov esi, nestedNameEnd - nestedName
-    mov edx, 1
+    mov edx, 1 | 0x100
     mov eax, SYS_OPEN
     int 0x80
     test rax, rax
@@ -1526,6 +1526,209 @@ start:
     cmp rax, 11
     jne .failFault
 
+    ; Per-descriptor access modes: read-only rejects writes, write-only
+    ; rejects reads, read-write allows both.
+    lea rdi, [rel accName]
+    mov esi, accNameEnd - accName
+    mov edx, 1 | 2 | 0x100
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failAccess
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel accData]
+    mov edx, 3
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, 3
+    jne .failAccess
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel accName]
+    mov esi, accNameEnd - accName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failAccess
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel accData]
+    mov edx, 3
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, -EBADF
+    jne .failAccess
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 3
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 3
+    jne .failAccess
+    cmp byte [rel fileBuf], 'a'
+    jne .failAccess
+    ; dup shares the descriptor flags and returns the lowest free slot.
+    mov rdi, r15
+    xor esi, esi
+    mov eax, SYS_SEEK
+    int 0x80
+    test rax, rax
+    jnz .failAccess
+    mov rdi, r15
+    mov eax, SYS_DUP
+    int 0x80
+    test rax, rax
+    js .failAccess
+    mov r14, rax
+    mov rdi, r14
+    lea rsi, [rel fileBuf]
+    mov edx, 3
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 3
+    jne .failAccess
+    mov rdi, r14
+    lea rsi, [rel accData]
+    mov edx, 3
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, -EBADF
+    jne .failAccess
+    mov rdi, r14
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; Write-only rejects reads and O_APPEND writes at the end.
+    lea rdi, [rel accName]
+    mov esi, accNameEnd - accName
+    mov edx, 0x100 | 4
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failAccess
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 3
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, -EBADF
+    jne .failAccess
+    mov rdi, r15
+    lea rsi, [rel accAppend]
+    mov edx, 2
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, 2
+    jne .failAccess
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel accName]
+    mov esi, accNameEnd - accName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failAccess
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 5
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 5
+    jne .failAccess
+    cmp byte [rel fileBuf + 3], 'd'
+    jne .failAccess
+    cmp byte [rel fileBuf + 4], 'e'
+    jne .failAccess
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; O_RDWR allows reads and writes on the same descriptor.
+    lea rdi, [rel accName]
+    mov esi, accNameEnd - accName
+    mov edx, 0x200
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failAccess
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 5
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 5
+    jne .failAccess
+    mov rdi, r15
+    lea rsi, [rel accData]
+    mov edx, 1
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, 1
+    jne .failAccess
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; dup2 moves a pipe end to a chosen descriptor and closes the target.
+    lea rdi, [rel pipePair]
+    mov eax, SYS_PIPE2
+    int 0x80
+    test eax, eax
+    jnz .failAccess
+    mov r12d, [rel pipePair]
+    mov r13d, [rel pipePair + 4]
+    mov edi, r13d
+    mov esi, 6
+    mov eax, SYS_DUP2
+    int 0x80
+    cmp rax, 6
+    jne .failAccess
+    mov edi, r13d
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, 6
+    lea rsi, [rel accPipe]
+    mov edx, 2
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, 2
+    jne .failAccess
+    mov edi, r12d
+    lea rsi, [rel fileBuf]
+    mov edx, 2
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 2
+    jne .failAccess
+    cmp byte [rel fileBuf], 'p'
+    jne .failAccess
+    mov edi, 6
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, r12d
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, 7
+    mov esi, 7
+    mov eax, SYS_DUP2
+    int 0x80
+    cmp rax, -EBADF
+    jne .failAccess
+    mov edi, 7
+    mov esi, 0xFF
+    mov eax, SYS_DUP2
+    int 0x80
+    cmp rax, -EBADF
+    jne .failAccess
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -1620,6 +1823,9 @@ start:
     jmp .exit
 .failExecve:
     mov edi, 30
+    jmp .exit
+.failAccess:
+    mov edi, 31
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -1671,6 +1877,11 @@ nestedName: db "mydir/note.txt"
 nestedNameEnd:
 missingParentName: db "nodir/x"
 missingParentNameEnd:
+accName: db "accf"
+accNameEnd:
+accData: db "abc"
+accAppend: db "de"
+accPipe: db "pq"
 nestedData: db "nested file"
 nestedDataEnd:
 listDir: db "ldir"
