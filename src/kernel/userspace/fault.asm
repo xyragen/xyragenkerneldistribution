@@ -2,10 +2,11 @@
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
 ; Ring 3 exception handling. A not present page fault from a user access
-; inside the process heap break range allocates a zeroed page, maps it
-; read and write with NX and returns so the faulting instruction retries.
-; All other exceptions mark the process dead with status 128 + vector and
-; end the thread through the scheduler; the kernel keeps running.
+; inside the process heap break range or in the stack growth range below
+; the initial stack page allocates a zeroed page, maps it read and write
+; with NX and returns so the faulting instruction retries. All other
+; exceptions mark the process dead with status 128 + vector and end the
+; thread through the scheduler; the kernel keeps running.
 
 %include "interrupts.inc"
 %include "scheduler.inc"
@@ -59,7 +60,14 @@ userFault:
     cmp r13, rcx
     jb .kill
     cmp r13, [r14 + PROC_BREAK]
+    jb .map
+    mov rcx, USER_STACK_GROW_MIN
+    cmp r13, rcx
+    jb .kill
+    mov rcx, USER_STACK_BASE
+    cmp r13, rcx
     jae .kill
+.map:
     mov r15, r13
     and r15, -0x1000
     call pmmAllocPage

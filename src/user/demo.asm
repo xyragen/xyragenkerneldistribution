@@ -302,6 +302,34 @@ start:
     cmp rax, 142
     jne .failDemand
 
+    ; Stack growth: pages below the initial stack page fault in on demand
+    ; down to the guard page. The guard page still kills the process.
+    mov rbx, USER_STACK_GROW_MIN + 0xFF8
+    mov rax, 0xCAFEBABE12345678
+    mov [rbx], rax
+    cmp [rbx], rax
+    jne .failStack
+    mov rbx, USER_STACK_BASE - 8
+    mov rax, 0x8877665544332211
+    mov [rbx], rax
+    cmp [rbx], rax
+    jne .failStack
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failStack
+    jnz .stackGuardParent
+    mov rbx, USER_HEAP_MAX + 0xFF8
+    mov rax, [rbx]
+    mov edi, 33
+    jmp .exit
+.stackGuardParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 142
+    jne .failStack
+
     ; Ramfs: create and truncate a file, write it, close, reopen and read.
     lea rdi, [rel fileName]
     mov esi, fileNameEnd - fileName
@@ -891,6 +919,9 @@ start:
     jmp .exit
 .failStat:
     mov edi, 22
+    jmp .exit
+.failStack:
+    mov edi, 23
 .exit:
     mov eax, SYS_EXIT
     int 0x80

@@ -41,7 +41,9 @@
 %define USER_STACK_SIZE         0x1000
 %define USER_REGION_SIZE        0x20000
 %define USER_HEAP_BASE          (USER_BASE + 0x2000)
-%define USER_HEAP_MAX           (USER_BASE + 0xF000)
+%define USER_HEAP_MAX           (USER_BASE + 0x8000)
+%define USER_STACK_GROW_MIN     (USER_BASE + 0x9000)
+%define USER_STACK_BASE         (USER_BASE + USER_STACK_OFFSET)
 %define USER_WRITE_MAX          4096
 %define USER_PIPE_MAX           512
 %define SYS_IO_MAX              1024
