@@ -60,8 +60,10 @@ extern runInterruptTests
 extern runSpinlockTests
 extern pciScanBus
 extern ahciInit
+extern fat16Init
 extern runPciTests
 extern runAhciTests
+extern runFat16Tests
 extern runSchedulerTests
 
 section .bss
@@ -260,6 +262,7 @@ kernelMain:
     mov edi, 10
     call consolePutChar
     call ahciInit
+    call fat16Init
 %endif
 
 %if CONFIG_SELFTEST
@@ -279,6 +282,7 @@ kernelMain:
 %if CONFIG_PCI
     call runPciTests
     call runAhciTests
+    call runFat16Tests
 %endif
 %if CONFIG_PRIVACY
     call runPrivacyTests

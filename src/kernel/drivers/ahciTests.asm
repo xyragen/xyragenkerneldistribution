@@ -46,6 +46,13 @@ runAhciTests:
     jne .fail
     cmp word [rel ahciSectorBuf + 510], 0xAA55
     jne .fail
+    mov edi, 2048
+    lea rsi, [rel ahciSectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    cmp word [rel ahciSectorBuf + 510], 0xAA55
+    jne .fail
     mov rdi, [rel ahciSectorCount]
     lea rsi, [rel ahciSectorBuf]
     call ahciReadSector

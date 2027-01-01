@@ -50,9 +50,9 @@ Remaining: page reclaim.
 
 Done: PCI configuration space reads through ports 0xCF8 and 0xCFC with bounds checks, bus scan with multifunction handling, and a privacy gated vendor and device read for PCI identifiers; a ramfs in-memory file system with paths up to 48 bytes, files and directories, create, mkdir, lookup, unlink, write, read, truncate and size (files up to 8192 bytes), 8 open file slots per process and open, close, read, write, mkdir and unlink file system calls, with kernel and ring 3 tests under BIOS, UEFI and 5 level paging. Directories require an existing parent, an open of a directory is rejected, and a non-empty directory cannot be unlinked.
 
-Done: readdir and rename, at the kernel layer and as system calls, plus stat and seek calls for file type, size and descriptor offset, and an AHCI SATA block driver with controller and port setup, IDENTIFY and polled READ DMA sector reads through pciConfigWrite32. readdir lists direct children by index and returns the name length, 0 at the end or -1. rename rejects a missing source, an existing target, a missing new parent and a directory moved inside itself, and rewrites child paths when a directory is renamed.
+Done: readdir and rename, at the kernel layer and as system calls, plus stat and seek calls for file type, size and descriptor offset, an AHCI SATA block driver with controller and port setup, IDENTIFY and polled READ DMA sector reads through pciConfigWrite32, and a read only FAT16 driver with 8.3 path lookup, cluster chains and partial file reads. readdir lists direct children by index and returns the name length, 0 at the end or -1. rename rejects a missing source, an existing target, a missing new parent and a directory moved inside itself, and rewrites child paths when a directory is renamed.
 
-Remaining: mount points, a general virtual filesystem layer, PCI device registry and driver binding rules, NVMe, a file system on top of the AHCI block device, then drivers for ext4, FAT32, exFAT, NTFS, Btrfs and XFS in that order.
+Remaining: mount points, a general virtual filesystem layer, PCI device registry and driver binding rules, NVMe, storage writes, long file name support, FAT32, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 

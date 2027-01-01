@@ -457,17 +457,17 @@ ahciReadSector:
     mov byte [rbx], 0x27
     mov byte [rbx + 1], 0x80
     mov byte [rbx + 2], 0x20
-    mov byte [rbx + 4], 1
     mov rax, r12
+    mov [rbx + 4], al
+    shr rax, 8
     mov [rbx + 5], al
     shr rax, 8
     mov [rbx + 6], al
     shr rax, 8
-    mov [rbx + 7], al
-    shr rax, 8
     and eax, 0x0F
     or eax, 0x40
-    mov [rbx + 8], al
+    mov [rbx + 7], al
+    mov byte [rbx + 12], 1
     mov rax, [rel ahciDataPhys]
     mov [rbx + 0x80], eax
     shr rax, 32
