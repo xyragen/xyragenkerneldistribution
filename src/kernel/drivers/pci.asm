@@ -30,6 +30,7 @@ section .rodata
 align 4
 pciBindRules:
     dd PCI_CLASS_AHCI, 0x00FFFFFF, PCI_DRV_AHCI, 0
+    dd PCI_CLASS_NVME, 0x00FFFFFF, PCI_DRV_NVME, 0
     dd 0, 0, 0, 0
 
 section .text
