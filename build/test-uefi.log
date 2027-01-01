@@ -74,6 +74,7 @@ pci: bus 0 devices: 7
 user: hello from ring 3
 user: stdout fd
 user: exec ok
+user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 syscalls
 [PASS] user memory copy
@@ -85,6 +86,7 @@ user: ring 3 checks ok
 [PASS] user pipes per process
 user: hello from ring 3
 user: stdout fd
+user: exec ok
 user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
