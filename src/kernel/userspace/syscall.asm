@@ -71,6 +71,8 @@ extern vfsRead
 extern vfsWrite
 extern vfsSize
 extern vfsStat
+extern vfsChmod
+extern vfsChown
 extern kmalloc
 extern kfree
 extern pagingLevel
@@ -206,6 +208,122 @@ sysResolvePath:
     pop rbp
     ret
 
+; sysCheckAccess(rdi = kernel path, rsi = length, edx = wanted bits, bit 0
+; read and bit 1 write) -> rax = 0 allowed, -EACCES denied, -EIO stat fail.
+; Root and processes without a process entry are always allowed. Otherwise
+; the owner bits apply when the caller uid matches the node owner and the
+; other bits apply for a different uid.
+sysCheckAccess:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 32
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .allow
+    call procGet
+    test rax, rax
+    jz .allow
+    mov ebx, [rax + PROC_UID]
+    test ebx, ebx
+    jz .allow
+    mov rdi, r12
+    mov esi, r13d
+    mov rdx, rsp
+    call vfsStat
+    test eax, eax
+    jnz .statFail
+    mov eax, [rsp + 8]
+    mov ecx, [rsp + 12]
+    cmp ebx, ecx
+    jne .other
+    test r14d, 1
+    jz .ownWrite
+    test eax, S_IRUSR
+    jz .deny
+.ownWrite:
+    test r14d, 2
+    jz .allow
+    test eax, S_IWUSR
+    jz .deny
+    jmp .allow
+.other:
+    test r14d, 1
+    jz .othWrite
+    test eax, S_IROTH
+    jz .deny
+.othWrite:
+    test r14d, 2
+    jz .allow
+    test eax, S_IWOTH
+    jz .deny
+.allow:
+    xor eax, eax
+    jmp .out
+.deny:
+    mov rax, -EACCES
+    jmp .out
+.statFail:
+    mov rax, -EIO
+.out:
+    add rsp, 32
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; sysApplyCreate(rdi = kernel path, rsi = length, edx = base mode) -> eax = 0
+; ok or -1. Applies the caller umask to the mode and gives the new node the
+; caller uid and gid.
+sysApplyCreate:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .chmod
+    call procGet
+    test rax, rax
+    jz .chmod
+    mov rbx, rax
+    mov ecx, [rbx + PROC_UMASK]
+    not ecx
+    and r14d, ecx
+    mov rdi, r12
+    mov esi, r13d
+    mov edx, r14d
+    call vfsChmod
+    test eax, eax
+    js .out
+    mov rdi, r12
+    mov esi, r13d
+    mov edx, [rbx + PROC_UID]
+    mov ecx, [rbx + PROC_GID]
+    call vfsChown
+    jmp .out
+.chmod:
+    mov rdi, r12
+    mov esi, r13d
+    mov edx, r14d
+    call vfsChmod
+.out:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; syscallDispatch(rdi = pointer to saved register frame)
 syscallDispatch:
     push rbx
@@ -287,6 +405,20 @@ syscallDispatch:
     je .chdir
     cmp rax, SYS_GETCWD
     je .getcwd
+    cmp rax, SYS_CHMOD
+    je .chmod
+    cmp rax, SYS_CHOWN
+    je .chown
+    cmp rax, SYS_UMASK
+    je .umask
+    cmp rax, SYS_GETUID
+    je .getuid
+    cmp rax, SYS_GETGID
+    je .getgid
+    cmp rax, SYS_SETUID
+    je .setuid
+    cmp rax, SYS_SETGID
+    je .setgid
     mov rax, -ENOSYS
     jmp .ret
 
@@ -767,7 +899,7 @@ syscallDispatch:
     mov esi, r13d
     call vfsFind
     test eax, eax
-    jns .openFound
+    jns .openExisting
     test r14, O_CREATE
     jz .openNoentPop
     mov rdi, rsp
@@ -775,8 +907,33 @@ syscallDispatch:
     call vfsCreate
     test eax, eax
     js .openNoentPop
-.openFound:
     mov ebx, eax
+    mov rdi, rsp
+    mov esi, r13d
+    mov edx, MODE_FILE_MASK
+    call sysApplyCreate
+    test eax, eax
+    js .openIoPop
+    mov eax, ebx
+    jmp .openType
+.openExisting:
+    mov ebx, eax
+    mov edx, 1
+    test r14, O_WRONLY
+    jz .openWantTrunc
+    mov edx, 2
+.openWantTrunc:
+    test r14, O_TRUNC
+    jz .openCheckAccess
+    mov edx, 3
+.openCheckAccess:
+    mov rdi, rsp
+    mov esi, r13d
+    call sysCheckAccess
+    movsxd rax, eax
+    test eax, eax
+    js .openPopRet
+.openType:
     mov edi, ebx
     call vfsType
     test eax, eax
@@ -1374,7 +1531,7 @@ syscallDispatch:
     mov esi, r13d
     call vfsMkdir
     test eax, eax
-    jns .mkdirOk
+    jns .mkdirCreated
     mov rdi, rsp
     mov esi, r13d
     call vfsFind
@@ -1385,8 +1542,17 @@ syscallDispatch:
 .mkdirExistsPop:
     mov rax, -EEXIST
     jmp .mkdirPopRet
-.mkdirOk:
+.mkdirCreated:
+    mov rdi, rsp
+    mov esi, r13d
+    mov edx, MODE_DIR_MASK
+    call sysApplyCreate
+    test eax, eax
+    js .mkdirIoPop
     xor eax, eax
+    jmp .mkdirPopRet
+.mkdirIoPop:
+    mov rax, -EIO
 .mkdirPopRet:
     add rsp, 128
     jmp .ret
@@ -1703,8 +1869,8 @@ syscallDispatch:
     test r13, r13
     jz .statInval
     mov rdi, r14
-    mov esi, 16
-    mov edx, 16
+    mov esi, STAT_SIZE
+    mov edx, STAT_SIZE
     call userCheckBuffer
     test eax, eax
     jz .statFault
@@ -1720,6 +1886,7 @@ syscallDispatch:
     jz .statInvalPop
     mov qword [rsp + 64], 0
     mov qword [rsp + 72], 0
+    mov qword [rsp + 80], 0
     mov rdi, rsp
     mov esi, r13d
     lea rdx, [rsp + 64]
@@ -1730,7 +1897,7 @@ syscallDispatch:
     mov rcx, [rax + THREAD_CR3]
     mov rdi, r14
     lea rsi, [rsp + 64]
-    mov edx, 16
+    mov edx, STAT_SIZE
     call userCopyToUser
     test eax, eax
     jnz .statFaultPop
@@ -2084,6 +2251,245 @@ syscallDispatch:
     add rsp, 64
     jmp .ret
 .getcwdSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
+; chmod(rdi = path pointer, rsi = length, rdx = mode): changes the
+; permission bits. The caller must be root or the node owner.
+.chmod:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    test r13, r13
+    jz .chmodInval
+    sub rsp, 128
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
+    test eax, eax
+    js .chmodPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .chmodInvalPop
+    mov qword [rsp + 96], 0
+    mov qword [rsp + 104], 0
+    mov qword [rsp + 112], 0
+    mov rdi, rsp
+    mov esi, r13d
+    lea rdx, [rsp + 96]
+    call vfsStat
+    test eax, eax
+    jnz .chmodNoent
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .chmodDeny
+    call procGet
+    test rax, rax
+    jz .chmodDeny
+    mov ecx, [rax + PROC_UID]
+    test ecx, ecx
+    jz .chmodApply
+    cmp ecx, [rsp + 96 + 12]
+    jne .chmodDeny
+.chmodApply:
+    mov rdi, rsp
+    mov esi, r13d
+    mov edx, r14d
+    call vfsChmod
+    test eax, eax
+    js .chmodIo
+    add rsp, 128
+    xor eax, eax
+    jmp .ret
+.chmodDeny:
+    mov rax, -EPERM
+    jmp .chmodPopRet
+.chmodNoent:
+    mov rax, -ENOENT
+    jmp .chmodPopRet
+.chmodIo:
+    mov rax, -EIO
+    jmp .chmodPopRet
+.chmodInvalPop:
+    mov rax, -EINVAL
+    jmp .chmodPopRet
+.chmodPathErr:
+    movsxd rax, eax
+.chmodPopRet:
+    add rsp, 128
+    jmp .ret
+.chmodInval:
+    mov rax, -EINVAL
+    jmp .ret
+
+; chown(rdi = path pointer, rsi = length, rdx = uid, rcx = gid): changes the
+; owner. Only root may call it; an owner value of -1 leaves that field.
+.chown:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    mov r15, [r12 + REGS_RCX]
+    test r13, r13
+    jz .chownInval
+    cmp r14, -1
+    je .chownUidOk
+    mov rax, r14
+    shr rax, 32
+    jnz .chownInval
+.chownUidOk:
+    cmp r15, -1
+    je .chownGidOk
+    mov rax, r15
+    shr rax, 32
+    jnz .chownInval
+.chownGidOk:
+    sub rsp, 128
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rsp
+    call sysResolvePath
+    test eax, eax
+    js .chownPathErr
+    mov r13d, eax
+    test r13d, r13d
+    jz .chownInvalPop
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .chownDeny
+    call procGet
+    test rax, rax
+    jz .chownDeny
+    cmp dword [rax + PROC_UID], 0
+    jne .chownDeny
+    mov rdi, rsp
+    mov esi, r13d
+    mov edx, r14d
+    mov ecx, r15d
+    call vfsChown
+    test eax, eax
+    js .chownNoent
+    add rsp, 128
+    xor eax, eax
+    jmp .ret
+.chownDeny:
+    mov rax, -EPERM
+    jmp .chownPopRet
+.chownNoent:
+    mov rax, -ENOENT
+    jmp .chownPopRet
+.chownInvalPop:
+    mov rax, -EINVAL
+    jmp .chownPopRet
+.chownPathErr:
+    movsxd rax, eax
+.chownPopRet:
+    add rsp, 128
+    jmp .ret
+.chownInval:
+    mov rax, -EINVAL
+    jmp .ret
+
+; umask(rdi = new mask): stores the mask and returns the previous one.
+.umask:
+    mov r13, [r12 + REGS_RDI]
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .umaskSrch
+    call procGet
+    test rax, rax
+    jz .umaskSrch
+    mov ecx, [rax + PROC_UMASK]
+    mov edx, r13d
+    and edx, MODE_PERM_MASK
+    mov [rax + PROC_UMASK], edx
+    mov eax, ecx
+    jmp .ret
+.umaskSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
+.getuid:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .getuidZero
+    call procGet
+    test rax, rax
+    jz .getuidZero
+    mov eax, [rax + PROC_UID]
+    jmp .ret
+.getuidZero:
+    xor eax, eax
+    jmp .ret
+
+.getgid:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .getgidZero
+    call procGet
+    test rax, rax
+    jz .getgidZero
+    mov eax, [rax + PROC_GID]
+    jmp .ret
+.getgidZero:
+    xor eax, eax
+    jmp .ret
+
+; setuid(rdi = uid): root can set any uid; another caller can only keep
+; its current uid.
+.setuid:
+    mov r13, [r12 + REGS_RDI]
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .setuidSrch
+    call procGet
+    test rax, rax
+    jz .setuidSrch
+    mov ecx, [rax + PROC_UID]
+    test ecx, ecx
+    jz .setuidApply
+    cmp r13d, ecx
+    jne .setuidPerm
+.setuidApply:
+    mov [rax + PROC_UID], r13d
+    xor eax, eax
+    jmp .ret
+.setuidPerm:
+    mov rax, -EPERM
+    jmp .ret
+.setuidSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
+; setgid(rdi = gid): the same rules as setuid for the group id.
+.setgid:
+    mov r13, [r12 + REGS_RDI]
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .setgidSrch
+    call procGet
+    test rax, rax
+    jz .setgidSrch
+    mov ecx, [rax + PROC_GID]
+    test ecx, ecx
+    jz .setgidApply
+    cmp r13d, ecx
+    jne .setgidPerm
+.setgidApply:
+    mov [rax + PROC_GID], r13d
+    xor eax, eax
+    jmp .ret
+.setgidPerm:
+    mov rax, -EPERM
+    jmp .ret
+.setgidSrch:
     mov rax, -ESRCH
     jmp .ret
 
