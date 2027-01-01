@@ -35,6 +35,24 @@
 %define SYS_GETPGID             27
 %define SYS_STAT                28
 %define SYS_SEEK                29
+%define SYS_PIPE2               30
+
+; File descriptor entry: low dword is a packed vfs id, or a special
+; descriptor marked by FD_SPECIAL. Special descriptors hold a console kind
+; (0 stdin, 1 console output) or a pipe id with the write end flag.
+%define FD_SPECIAL              0x80000000
+%define FD_PIPE                 0x40000000
+%define FD_PIPE_WRITE           0x20000000
+%define FD_CONSOLE              0x10000000
+%define FD_KIND_MASK            0xFF
+%define FD_ID_MASK              0x00FF00FF
+
+; Wait status encoding. Bits 8 to 15 hold an exit status and bits 0 to 6
+; hold a terminating signal.
+%define WAIT_EXIT_MASK          0xFF00
+%define WAIT_TERM_MASK          0x7F
+%define WAIT_EXITED             0
+%define WAIT_SIGNALED           1
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000
