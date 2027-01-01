@@ -27,6 +27,8 @@ global vfsType
 global vfsStat
 global vfsPackId
 global vfsCheckFd
+global vfsChmod
+global vfsChown
 
 extern ramfsInit
 extern ramfsOps
@@ -35,7 +37,7 @@ extern ramfsBase
 section .bss
 alignb 16
 vfsMounts: resb VFS_MAX_MOUNTS * MNT_STRIDE
-vfsStatOut: resb 8
+vfsStatOut: resb 32
 vfsDirBuf: resb 8
 
 section .text
@@ -655,6 +657,10 @@ vfsStat:
     jz .toFs
     mov dword [r12], 1
     mov dword [r12 + 4], 0
+    mov dword [r12 + 8], MODE_DIR
+    mov dword [r12 + 12], 0
+    mov dword [r12 + 16], 0
+    mov dword [r12 + 20], 0
     xor eax, eax
     jmp .out
 .toFs:
@@ -700,6 +706,71 @@ vfsPackId:
     or ecx, edx
     and eax, 0xFFFF0000
     or eax, ecx
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    popfq
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; vfsChmod(rdi = path, esi = length, edx = mode) -> eax = 0 ok, -1 fail.
+vfsChmod:
+    push rbx
+    push r12
+    pushfq
+    cli
+    mov r12d, edx
+    call vfsFind
+    test eax, eax
+    js .fail
+    mov edi, eax
+    call vfsDecode
+    test rax, rax
+    jz .fail
+    mov rbx, rax
+    mov edi, ecx
+    mov esi, r12d
+    mov rdx, [rbx + MNT_CTX]
+    mov [rel ramfsBase], rdx
+    mov rax, [rbx + MNT_OPS]
+    call [rax + OPS_CHMOD]
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    popfq
+    pop r12
+    pop rbx
+    ret
+
+; vfsChown(rdi = path, esi = length, edx = uid, ecx = gid) -> eax = 0 ok,
+; -1 fail. A value of -1 leaves that owner field unchanged.
+vfsChown:
+    push rbx
+    push r12
+    push r13
+    pushfq
+    cli
+    mov r12d, edx
+    mov r13d, ecx
+    call vfsFind
+    test eax, eax
+    js .fail
+    mov edi, eax
+    call vfsDecode
+    test rax, rax
+    jz .fail
+    mov rbx, rax
+    mov edi, ecx
+    mov esi, r12d
+    mov edx, r13d
+    mov rcx, [rbx + MNT_CTX]
+    mov [rel ramfsBase], rcx
+    mov rax, [rbx + MNT_OPS]
+    call [rax + OPS_CHOWN]
     jmp .out
 .fail:
     mov eax, -1
