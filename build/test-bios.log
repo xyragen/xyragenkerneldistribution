@@ -69,6 +69,7 @@ pci: bus 0 devices: 7
 [PASS] privacy audit ring
 [PASS] user address space
 user: hello from ring 3
+user: stdout fd
 user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 syscalls
@@ -80,6 +81,7 @@ user: ring 3 checks ok
 [PASS] process groups
 [PASS] user pipes per process
 user: hello from ring 3
+user: stdout fd
 user: exec ok
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
