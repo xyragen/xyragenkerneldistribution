@@ -1,8 +1,9 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; PIT channel 0 periodic timer. IRQ0 handler advances the tick counter and
-; drives the scheduler.
+; System tick timer. timerInit programs PIT channel 0 and then tries the
+; local APIC timer, which keeps the PIT as fallback. The IRQ0 handler
+; advances the tick counter and drives the scheduler.
 
 global timerInit
 global timerHandler
@@ -10,6 +11,8 @@ global timerTicks
 global timerHz
 
 extern schedulerTick
+extern apicTimerInit
+extern apicEoi
 
 section .bss
 alignb 8
@@ -54,9 +57,12 @@ timerInit:
     mov al, ah
     out 0x40, al
     mov qword [rel timerTicks], 0
+    mov edi, [rel timerHz]
+    call apicTimerInit
     ret
 
 ; timerHandler(): called from the IRQ dispatcher with interrupts disabled.
 timerHandler:
     inc qword [rel timerTicks]
+    call apicEoi
     jmp schedulerTick

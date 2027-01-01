@@ -18,9 +18,9 @@ Remaining: page fault handling tests, per NUMA node allocation and reclaim.
 
 ## Phase 4: interrupts and timers (partly done)
 
-Done: GDT and TSS with IST1, IDT with 256 exception and IRQ stubs, PIC remap, PIT timer at 1000 Hz, IRQ registration, panic on unhandled exceptions, spinlocks with IRQ save and restore, tests for IDTR, software interrupt gate, timer ticks, spinlock state and interrupt flag restore.
+Done: GDT and TSS with IST1, IDT with 256 exception and IRQ stubs, PIC remap, PIT timer at 1000 Hz, local APIC timer in xAPIC MMIO mode calibrated against PIT channel 2 with PIT fallback, IRQ registration, panic on unhandled exceptions, spinlocks with IRQ save and restore, tests for IDTR, software interrupt gate, timer ticks, APIC timer, spinlock state and interrupt flag restore.
 
-Remaining: APIC and x2APIC, TSC deadline timer, HPET and ACPI timer fallback.
+Remaining: x2APIC mode, TSC deadline timer, HPET and ACPI timer fallback.
 
 ## Phase 5: scheduler and threading (single CPU core done)
 

@@ -9,6 +9,10 @@ extern testPass
 extern testFail
 extern idt
 extern timerTicks
+extern timerHz
+extern apicTimerActive
+extern apicTimerHz
+extern cpuHasApic
 extern rdtscRead
 
 %define TSC_TIMEOUT 5000000000
@@ -21,8 +25,10 @@ section .rodata
 nameIdt: db "idt loaded", 0
 nameGate: db "interrupt gate", 0
 nameTimer: db "timer ticks", 0
+nameApic: db "apic timer", 0
 reasonIdt: db "idtr limit or base mismatch", 0
 reasonTimer: db "timer ticks did not advance", 0
+reasonApic: db "local APIC timer not active or ticks did not advance", 0
 
 section .text
 runInterruptTests:
@@ -69,6 +75,36 @@ runInterruptTests:
     jmp .done
 .tickOk:
     lea rdi, [rel nameTimer]
+    call testPass
+
+    ; When the CPU reports a local APIC, the APIC timer must be active at
+    ; the configured rate and must keep advancing timerTicks.
+    cmp byte [rel cpuHasApic], 0
+    je .apicPass
+    cmp byte [rel apicTimerActive], 0
+    je .apicFail
+    mov eax, [rel apicTimerHz]
+    cmp eax, [rel timerHz]
+    jne .apicFail
+    call rdtscRead
+    mov rbx, rax
+    mov r12, [rel timerTicks]
+.waitApicTick:
+    mov rax, [rel timerTicks]
+    cmp rax, r12
+    ja .apicPass
+    call rdtscRead
+    sub rax, rbx
+    mov rcx, TSC_TIMEOUT
+    cmp rax, rcx
+    jb .waitApicTick
+.apicFail:
+    lea rdi, [rel nameApic]
+    lea rsi, [rel reasonApic]
+    call testFail
+    jmp .done
+.apicPass:
+    lea rdi, [rel nameApic]
     call testPass
 .done:
     pop r12
