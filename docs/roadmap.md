@@ -54,7 +54,9 @@ Done: readdir and rename, at the kernel layer and as system calls, plus stat and
 
 Done: a PCI device registry of up to 64 functions with bus, slot, function, ids, class code, BAR0, IRQ line and driver id, a scan of all buses and the multifunction bit, class lookup and driver binding rules that bind the AHCI controller.
 
-Remaining: mount points, a general virtual filesystem layer, privacy gated driver binding, NVMe, storage writes, long file name support, FAT32, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
+Done: an AHCI write path with WRITE DMA (0xCA, LBA28) and FLUSH CACHE (0xE7), tested by rewriting sector 2048 with its own bytes, flushing, reading back and comparing.
+
+Remaining: mount points, a general virtual filesystem layer, privacy gated driver binding, NVMe, FAT16 write support, long file name support, FAT32, then drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
 
 ## Phase 9: networking (planned)
 

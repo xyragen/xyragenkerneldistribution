@@ -1,8 +1,9 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; AHCI self test: controller, port and device setup, IDENTIFY results and
-; reading the boot image sector zero MBR signature and partition marker.
+; AHCI self test: controller, port and device setup, IDENTIFY results,
+; reading the boot image sector zero MBR signature and partition marker,
+; and rewriting sector 2048 with its own bytes, flushing and comparing it.
 
 global runAhciTests
 
@@ -10,17 +11,20 @@ extern testPass
 extern testFail
 extern ahciInit
 extern ahciReadSector
+extern ahciWriteSector
+extern ahciFlush
 extern ahciSectorCount
 extern ahciSectorSize
 extern ahciModel
 
 section .rodata
 tAhci: db "ahci disk", 0
-rAhci: db "ahci init, identify or sector read failed", 0
+rAhci: db "ahci init, identify, sector read or sector write failed", 0
 
 section .bss
 alignb 8
 ahciSectorBuf: resb 512
+ahciSectorCopy: resb 512
 
 section .text
 runAhciTests:
@@ -53,9 +57,42 @@ runAhciTests:
     jnz .fail
     cmp word [rel ahciSectorBuf + 510], 0xAA55
     jne .fail
+    ; Rewrite sector 2048 with its own bytes, flush, read back and compare.
+    lea rsi, [rel ahciSectorBuf]
+    lea rdi, [rel ahciSectorCopy]
+    mov ecx, 64
+    cld
+    rep movsq
+    mov edi, 2048
+    lea rsi, [rel ahciSectorBuf]
+    call ahciWriteSector
+    test eax, eax
+    jnz .fail
+    call ahciFlush
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel ahciSectorBuf]
+    xor eax, eax
+    mov ecx, 64
+    rep stosq
+    mov edi, 2048
+    lea rsi, [rel ahciSectorBuf]
+    call ahciReadSector
+    test eax, eax
+    jnz .fail
+    lea rsi, [rel ahciSectorBuf]
+    lea rdi, [rel ahciSectorCopy]
+    mov ecx, 64
+    repe cmpsq
+    jne .fail
     mov rdi, [rel ahciSectorCount]
     lea rsi, [rel ahciSectorBuf]
     call ahciReadSector
+    cmp eax, -1
+    jne .fail
+    mov rdi, [rel ahciSectorCount]
+    lea rsi, [rel ahciSectorBuf]
+    call ahciWriteSector
     cmp eax, -1
     jne .fail
     xor edi, edi

@@ -5,13 +5,15 @@
 ; enables memory space and bus mastering, resets the HBA, maps the ABAR
 ; page uncached and NX, finds the first port with a device, sets up a
 ; one entry command list, a command table and a FIS receive area, then
-; issues IDENTIFY DEVICE and READ DMA (LBA28) commands through polled
-; command issue. Interrupts stay unused, so the driver has no IRQ hook.
+; issues IDENTIFY DEVICE, READ DMA (LBA28), WRITE DMA (LBA28) and FLUSH
+; CACHE commands through polled command issue. Interrupts stay unused, so the driver has no IRQ hook.
 
 %include "vfs.inc"
 
 global ahciInit
 global ahciReadSector
+global ahciWriteSector
+global ahciFlush
 global ahciReady
 global ahciPortCount
 global ahciSectorCount
@@ -429,6 +431,107 @@ ahciInit:
     pop r14
     pop r13
     pop r12
+    pop rbx
+    ret
+
+; ahciWriteSector(rdi = lba, rsi = kernel buffer of 512 bytes) -> eax = 0 ok,
+; -1 for a bad state, an out of range lba or a command error. Copies the
+; buffer into the DMA data area and issues WRITE DMA (0xCA, LBA28).
+ahciWriteSector:
+    push rbx
+    push r12
+    push r13
+    cmp byte [rel ahciReady], 1
+    jne .fail
+    mov r12, rdi
+    mov r13, rsi
+    cmp r12, [rel ahciSectorCount]
+    jae .fail
+    mov rdi, [rel ahciCmdTableVA]
+    xor eax, eax
+    mov ecx, 16
+    cld
+    rep stosq
+    mov rbx, [rel ahciCmdTableVA]
+    mov byte [rbx], 0x27
+    mov byte [rbx + 1], 0x80
+    mov byte [rbx + 2], 0xCA
+    mov rax, r12
+    mov [rbx + 4], al
+    shr rax, 8
+    mov [rbx + 5], al
+    shr rax, 8
+    mov [rbx + 6], al
+    shr rax, 8
+    and eax, 0x0F
+    or eax, 0x40
+    mov [rbx + 7], al
+    mov byte [rbx + 12], 1
+    mov rax, [rel ahciDataPhys]
+    mov [rbx + 0x80], eax
+    shr rax, 32
+    mov [rbx + 0x84], eax
+    mov dword [rbx + 0x8C], 511 | 0x80000000
+    mov rdi, [rel ahciDataVA]
+    mov rsi, r13
+    mov ecx, 64
+    rep movsq
+    mov rbx, [rel ahciCmdListVA]
+    xor eax, eax
+    mov ecx, 4
+    mov rdi, rbx
+    rep stosq
+    mov dword [rbx], 5 | (1 << 6) | (1 << 16)
+    mov rax, [rel ahciCmdTablePhys]
+    mov [rbx + 8], eax
+    shr rax, 32
+    mov [rbx + 12], eax
+    call ahciIssue
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ahciFlush() -> eax = 0 ok, -1 for a bad state or a command error. Issues
+; FLUSH CACHE (0xE7) to write controller cached data to the device.
+ahciFlush:
+    push rbx
+    cmp byte [rel ahciReady], 1
+    jne .fail
+    mov rdi, [rel ahciCmdTableVA]
+    xor eax, eax
+    mov ecx, 16
+    cld
+    rep stosq
+    mov rbx, [rel ahciCmdTableVA]
+    mov byte [rbx], 0x27
+    mov byte [rbx + 1], 0x80
+    mov byte [rbx + 2], 0xE7
+    mov rbx, [rel ahciCmdListVA]
+    xor eax, eax
+    mov ecx, 4
+    mov rdi, rbx
+    rep stosq
+    mov dword [rbx], 5
+    mov rax, [rel ahciCmdTablePhys]
+    mov [rbx + 8], eax
+    shr rax, 32
+    mov [rbx + 12], eax
+    call ahciIssue
+    test eax, eax
+    jnz .fail
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
     pop rbx
     ret
 
