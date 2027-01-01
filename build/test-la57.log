@@ -5,8 +5,8 @@ e820 entries: 9
 cpu: AuthenticAMD QEMU TCG CPU version 2.5+
 [PASS] e820 map
 memory: usable 255 MiB, highest 0x0000010000000000
-pmm: 65503 pages, 369 used
-paging: 5 level, cr3 0x0000000000171000
+pmm: 65503 pages, 370 used
+paging: 5 level, cr3 0x0000000000172000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready

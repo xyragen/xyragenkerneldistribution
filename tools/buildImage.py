@@ -66,7 +66,8 @@ def lfn_checksum(short):
 
 
 def dirent_long(long_name, short, attr, cluster, size):
-    chars = [ord(c) for c in long_name] + [0]
+    raw = long_name.encode("utf-16-le")
+    chars = list(struct.unpack("<%dH" % (len(raw) // 2), raw)) + [0]
     while len(chars) % 13:
         chars.append(0xFFFF)
     count = len(chars) // 13
@@ -237,6 +238,7 @@ def pack(args):
     hello32_data = b"fat32 hello\n"
     long32_data = b"long fat32 data\n" * 44
     inner32_data = b"inner file\n"
+    unicode32_data = b"unicode file\n"
     chains32 = {
         FAT32_ROOT_CLUSTER: [0x0FFFFFFF],
         subdir32_cluster: [0x0FFFFFFF],
@@ -255,6 +257,7 @@ def pack(args):
     hello32_cluster, _ = alloc32(hello32_data)
     long32_cluster, _ = alloc32(long32_data)
     inner32_cluster, _ = alloc32(inner32_data)
+    unicode32_cluster, _ = alloc32(unicode32_data)
     if next32 > clusters32 + 2:
         raise ValueError("FAT32 files do not fit in the volume")
 
@@ -273,7 +276,9 @@ def pack(args):
         + dirent_long("Long Fat32 Name.txt", b"LONGFA~1TXT", 0x20,
                       long32_cluster, len(long32_data)) \
         + dirent("SUB", 0x10, subdir32_cluster, 0) \
-        + dirent("TMP.TXT", 0x20, 0, 0)
+        + dirent("TMP.TXT", 0x20, 0, 0) \
+        + dirent_long("Caf\u00e9 \u65e5\u672c.txt", b"CAF~1   TXT", 0x20,
+                      unicode32_cluster, len(unicode32_data))
     sub32 = dirent(".", 0x10, subdir32_cluster, 0) \
         + dirent("..", 0x10, 0, 0) \
         + dirent("INNER.TXT", 0x20, inner32_cluster, len(inner32_data))
@@ -282,6 +287,7 @@ def pack(args):
     data32 += pad_fat32(hello32_data)
     data32 += pad_fat32(long32_data)
     data32 += pad_fat32(inner32_data)
+    data32 += pad_fat32(unicode32_data)
 
     volume32 = bytearray()
     volume32 += make_fat32_boot_sector(fatsz32)

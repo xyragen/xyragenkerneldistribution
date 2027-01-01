@@ -5,8 +5,8 @@
 ; name by exact name, lower case and alias, a file in a subdirectory,
 ; honour the output limit and reject a directory and a missing path. The
 ; write test covers replacement, truncation, creation, deletion, long name
-; creation with generated aliases and directory growth, and restores the
-; image contents.
+; creation with generated aliases, non-ASCII UTF-8 names and directory
+; growth, and restores the image contents.
 
 global runFat32Tests
 
@@ -37,6 +37,12 @@ fat32PathLongWriteLower: db "long write name.txt"
 fat32PathLongWriteAlias: db "LONGWR~1.TXT"
 fat32PathLongOther: db "Long Write Other.txt"
 fat32PathLongOtherAlias: db "LONGWR~2.TXT"
+fat32PathUni: db "Caf", 0xC3, 0xA9, " ", 0xE6, 0x97, 0xA5, 0xE6, 0x9C, 0xAC, ".txt"
+fat32PathUniAlias: db "CAF~1.TXT"
+fat32UniExpect: db "unicode file", 10
+fat32PathEmoji: db "Star ", 0xF0, 0x9F, 0x98, 0x80, ".txt"
+fat32PathEmojiAlias: db "STAR~1.TXT"
+fat32PathBadUtf8: db "Bad", 0xFF, ".txt"
 fat32HelloExpect: db "fat32 hello", 10
 fat32LongExpect: db "long fat32 data", 10
 fat32InnerExpect: db "inner file", 10
@@ -154,6 +160,32 @@ runFat32Tests:
     lea rsi, [rel fat32FileBuf]
     lea rdi, [rel fat32InnerExpect]
     mov ecx, 11
+    repe cmpsb
+    jne .fail
+    ; Non-ASCII long name stored as UTF-16 by the image builder.
+    lea rdi, [rel fat32PathUni]
+    mov esi, 16
+    lea rdx, [rel fat32FileBuf]
+    mov ecx, 512
+    call fat32ReadFile
+    cmp rax, 13
+    jne .fail
+    lea rsi, [rel fat32FileBuf]
+    lea rdi, [rel fat32UniExpect]
+    mov ecx, 13
+    cld
+    repe cmpsb
+    jne .fail
+    lea rdi, [rel fat32PathUniAlias]
+    mov esi, 9
+    lea rdx, [rel fat32FileBuf]
+    mov ecx, 512
+    call fat32ReadFile
+    cmp rax, 13
+    jne .fail
+    lea rsi, [rel fat32FileBuf]
+    lea rdi, [rel fat32UniExpect]
+    mov ecx, 13
     repe cmpsb
     jne .fail
     lea rdi, [rel fat32PathDir]
@@ -403,9 +435,64 @@ runFat32Tests:
     call fat32ReadFile
     cmp rax, -1
     jne .writeFail
-    ; Directory growth: the root cluster has ten free slots after TMP.TXT,
-    ; so the eleventh short name entry grows the directory chain. Delete
-    ; in reverse order so the grown cluster empties and shrinks again.
+    ; Non-ASCII name with a four byte UTF-8 sequence: write, read back by
+    ; exact name, read by the generated alias, then delete.
+    lea rdi, [rel fat32PathEmoji]
+    mov esi, 13
+    lea rdx, [rel fat32WriteBuf]
+    mov ecx, 120
+    call fat32WriteFile
+    cmp rax, 120
+    jne .writeFail
+    lea rdi, [rel fat32PathEmoji]
+    mov esi, 13
+    lea rdx, [rel fat32ReadBuf]
+    mov ecx, 4096
+    call fat32ReadFile
+    cmp rax, 120
+    jne .writeFail
+    lea rsi, [rel fat32ReadBuf]
+    lea rdi, [rel fat32WriteBuf]
+    mov ecx, 120
+    cld
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fat32PathEmojiAlias]
+    mov esi, 10
+    lea rdx, [rel fat32ReadBuf]
+    mov ecx, 4096
+    call fat32ReadFile
+    cmp rax, 120
+    jne .writeFail
+    lea rsi, [rel fat32ReadBuf]
+    lea rdi, [rel fat32WriteBuf]
+    mov ecx, 120
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fat32PathEmoji]
+    mov esi, 13
+    call fat32DeleteFile
+    test eax, eax
+    jnz .writeFail
+    lea rdi, [rel fat32PathEmojiAlias]
+    mov esi, 10
+    lea rdx, [rel fat32ReadBuf]
+    mov ecx, 4096
+    call fat32ReadFile
+    cmp rax, -1
+    jne .writeFail
+    ; Invalid UTF-8 must be rejected.
+    lea rdi, [rel fat32PathBadUtf8]
+    mov esi, 8
+    lea rdx, [rel fat32WriteBuf]
+    mov ecx, 10
+    call fat32WriteFile
+    cmp rax, -1
+    jne .writeFail
+    ; Directory growth: the root cluster has eight free slots after the
+    ; image files, so the ninth short name entry grows the directory
+    ; chain. Delete in reverse order so the grown cluster empties and
+    ; shrinks again.
     xor r12d, r12d
 .createLoop:
     mov edi, r12d

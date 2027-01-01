@@ -37,6 +37,8 @@ fatPathLongWriteLower: db "efi/xkd/long write name.txt"
 fatPathLongWriteAlias: db "EFI/XKD/LONGWR~1.TXT"
 fatPathLongOther: db "EFI/XKD/Long Write Other.txt"
 fatPathLongOtherAlias: db "EFI/XKD/LONGWR~2.TXT"
+fatPathUnicode: db "EFI/XKD/Caf", 0xC3, 0xA9, " Name.txt"
+fatPathUnicodeAlias: db "EFI/XKD/CAFNAM~1.TXT"
 
 section .bss
 alignb 8
@@ -364,6 +366,47 @@ runFat16Tests:
     jnz .writeFail
     lea rdi, [rel fatPathLongWriteAlias]
     mov esi, 20
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, -1
+    jne .writeFail
+    ; Non-ASCII UTF-8 name: write, read back by exact name and by the
+    ; generated alias, then delete.
+    lea rdi, [rel fatPathUnicode]
+    mov esi, 22
+    lea rdx, [rel fatWriteBuf]
+    mov ecx, 250
+    call fat16WriteFile
+    cmp rax, 250
+    jne .writeFail
+    lea rdi, [rel fatPathUnicode]
+    mov esi, 22
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 250
+    jne .writeFail
+    lea rsi, [rel fatReadBuf]
+    lea rdi, [rel fatWriteBuf]
+    mov ecx, 250
+    cld
+    repe cmpsb
+    jne .writeFail
+    lea rdi, [rel fatPathUnicodeAlias]
+    mov esi, 20
+    lea rdx, [rel fatReadBuf]
+    mov ecx, 4096
+    call fat16ReadFile
+    cmp rax, 250
+    jne .writeFail
+    lea rdi, [rel fatPathUnicode]
+    mov esi, 22
+    call fat16DeleteFile
+    test eax, eax
+    jnz .writeFail
+    lea rdi, [rel fatPathUnicode]
+    mov esi, 22
     lea rdx, [rel fatReadBuf]
     mov ecx, 4096
     call fat16ReadFile

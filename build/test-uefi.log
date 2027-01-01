@@ -7,8 +7,8 @@ e820 entries: 25
 cpu: AuthenticAMD QEMU Virtual CPU version 2.5+
 [PASS] e820 map
 memory: usable 204 MiB, highest 0x0000010000000000
-pmm: 65238 pages, 13050 used
-paging: 4 level, cr3 0x0000000000171000
+pmm: 65238 pages, 13051 used
+paging: 4 level, cr3 0x0000000000172000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready

@@ -4,12 +4,14 @@
 ; Read and write FAT16 driver on top of the AHCI block driver. fat16Init reads
 ; the MBR partition entry and the boot sector, checks the BPB geometry and
 ; the FAT16 cluster count range, and records the FAT, root and data
-; sector bases. Paths are slash separated names such as
+; sector bases. Paths are slash separated UTF-8 names such as
 ; "EFI/XKD/KERNEL.BIN". A component matches an 8.3 name or a long file name
-; collected from the preceding LFN entries, without ASCII case. Reads
-; follow the cluster chain one sector at a time through a single sector
-; buffer. fat16WriteFile creates or replaces an 8.3 file, allocates and
-; frees clusters in every FAT copy and writes the directory entry;
+; collected from the preceding LFN entries as UTF-16 code units. ASCII
+; letters compare without case and other code points compare exactly.
+; Reads follow the cluster chain one sector at a time through a single
+; sector buffer. fat16WriteFile creates or replaces a file, allocates and
+; frees clusters in every FAT copy and writes the directory entry with
+; 8.3 names, LFN entries decoded from UTF-8 and generated aliases;
 ; fat16DeleteFile frees the chain and removes the entry.
 
 global fat16Init
@@ -35,7 +37,8 @@ fatShortValid: resd 1
 fatLfnActive: resd 1
 fatLfnChecksum: resd 1
 fatLfnLen: resd 1
-fatLfnBuf: resb 261
+fatLfnBuf: resb 522
+fatWideBuf: resb 522
 fatSpc: resd 1
 fatRootEntries: resd 1
 fatRootSectors: resd 1
@@ -149,39 +152,249 @@ fat16ResetLfn:
     mov dword [rel fatLfnLen], 0
     ret
 
-; fat16NameCmp(rdi = component, esi = length) -> eax = 1 when the component
-; equals the collected long name, without ASCII case.
-fat16NameCmp:
-    cmp esi, [rel fatLfnLen]
-    jne .no
-    lea r8, [rel fatLfnBuf]
-    xor ecx, ecx
-.loop:
-    cmp ecx, esi
-    jae .yes
-    movzx eax, byte [rdi + rcx]
-    movzx edx, byte [r8 + rcx]
-    cmp al, 'a'
-    jb .upper1
-    cmp al, 'z'
-    ja .upper1
-    sub al, 32
-.upper1:
-    cmp dl, 'a'
-    jb .upper2
-    cmp dl, 'z'
-    ja .upper2
-    sub dl, 32
-.upper2:
-    cmp al, dl
-    jne .no
-    inc ecx
-    jmp .loop
-.yes:
-    mov eax, 1
+; fat16Utf8Next(rdi = pointer, esi = remaining bytes) -> eax = code point,
+; or -1 for invalid UTF-8, ecx = bytes consumed.
+fat16Utf8Next:
+    test esi, esi
+    jz .bad
+    movzx eax, byte [rdi]
+    test eax, eax
+    jz .bad
+    cmp eax, 0x80
+    jb .one
+    cmp eax, 0xC2
+    jb .bad
+    cmp eax, 0xE0
+    jb .two
+    cmp eax, 0xF0
+    jb .three
+    cmp eax, 0xF5
+    jb .four
+    jmp .bad
+.one:
+    mov ecx, 1
     ret
+.two:
+    cmp esi, 2
+    jb .bad
+    movzx edx, byte [rdi + 1]
+    mov r8d, edx
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    jne .bad
+    and eax, 0x1F
+    shl eax, 6
+    and edx, 0x3F
+    or eax, edx
+    mov ecx, 2
+    ret
+.three:
+    cmp esi, 3
+    jb .bad
+    movzx edx, byte [rdi + 1]
+    mov r8d, edx
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    jne .bad
+    movzx r9d, byte [rdi + 2]
+    mov r8d, r9d
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    jne .bad
+    and eax, 0x0F
+    shl eax, 12
+    mov r8d, edx
+    and r8d, 0x3F
+    shl r8d, 6
+    or eax, r8d
+    and r9d, 0x3F
+    or eax, r9d
+    cmp eax, 0x800
+    jb .bad
+    cmp eax, 0xD800
+    jb .ok3
+    cmp eax, 0xDFFF
+    jbe .bad
+.ok3:
+    mov ecx, 3
+    ret
+.four:
+    cmp esi, 4
+    jb .bad
+    movzx edx, byte [rdi + 1]
+    mov r8d, edx
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    jne .bad
+    movzx r9d, byte [rdi + 2]
+    mov r8d, r9d
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    jne .bad
+    movzx r10d, byte [rdi + 3]
+    mov r8d, r10d
+    and r8d, 0xC0
+    cmp r8d, 0x80
+    jne .bad
+    and eax, 0x07
+    shl eax, 18
+    mov r8d, edx
+    and r8d, 0x3F
+    shl r8d, 12
+    or eax, r8d
+    mov r8d, r9d
+    and r8d, 0x3F
+    shl r8d, 6
+    or eax, r8d
+    and r10d, 0x3F
+    or eax, r10d
+    cmp eax, 0x10000
+    jb .bad
+    cmp eax, 0x10FFFF
+    ja .bad
+    mov ecx, 4
+    ret
+.bad:
+    mov eax, -1
+    mov ecx, 1
+    ret
+
+; fat16Utf8ToUtf16(rdi = UTF-8 pointer, esi = length, rdx = UTF-16 out) ->
+; eax = number of UTF-16 code units or -1 for invalid UTF-8.
+fat16Utf8ToUtf16:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+    xor ebx, ebx
+    xor r15d, r15d
+.loop:
+    cmp ebx, r13d
+    jae .done
+    lea rdi, [r12 + rbx]
+    mov esi, r13d
+    sub esi, ebx
+    call fat16Utf8Next
+    cmp eax, -1
+    je .fail
+    add ebx, ecx
+    cmp eax, 0xFFFF
+    jbe .bmp
+    sub eax, 0x10000
+    mov edx, eax
+    shr eax, 10
+    add eax, 0xD800
+    mov [r14 + r15*2], ax
+    inc r15d
+    and edx, 0x3FF
+    add edx, 0xDC00
+    mov [r14 + r15*2], dx
+    inc r15d
+    jmp .loop
+.bmp:
+    mov [r14 + r15*2], ax
+    inc r15d
+    jmp .loop
+.done:
+    mov eax, r15d
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fat16NameCmp(rdi = component pointer, esi = length) -> eax = 1 when the
+; UTF-8 component equals the collected UTF-16 long name. ASCII letters
+; compare without case; other code points compare exactly.
+fat16NameCmp:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    lea r15, [rel fatLfnBuf]
+    xor ebx, ebx
+    xor r14d, r14d
+.loop:
+    cmp ebx, r13d
+    jae .endBytes
+    lea rdi, [r12 + rbx]
+    mov esi, r13d
+    sub esi, ebx
+    call fat16Utf8Next
+    cmp eax, -1
+    je .no
+    add ebx, ecx
+    cmp eax, 0xFFFF
+    jbe .bmp
+    sub eax, 0x10000
+    mov edx, eax
+    shr eax, 10
+    add eax, 0xD800
+    mov ecx, eax
+    and edx, 0x3FF
+    add edx, 0xDC00
+    cmp r14d, [rel fatLfnLen]
+    jae .no
+    movzx eax, word [r15 + r14*2]
+    cmp eax, ecx
+    jne .no
+    inc r14d
+    cmp r14d, [rel fatLfnLen]
+    jae .no
+    movzx eax, word [r15 + r14*2]
+    cmp eax, edx
+    jne .no
+    inc r14d
+    jmp .loop
+.bmp:
+    cmp r14d, [rel fatLfnLen]
+    jae .no
+    movzx edx, word [r15 + r14*2]
+    cmp eax, 0x80
+    jae .raw
+    cmp edx, 0x80
+    jae .raw
+    cmp eax, 'a'
+    jb .foldD
+    cmp eax, 'z'
+    ja .foldD
+    sub eax, 32
+.foldD:
+    cmp edx, 'a'
+    jb .raw
+    cmp edx, 'z'
+    ja .raw
+    sub edx, 32
+.raw:
+    cmp eax, edx
+    jne .no
+    inc r14d
+    jmp .loop
+.endBytes:
+    cmp r14d, [rel fatLfnLen]
+    jne .no
+    mov eax, 1
+    jmp .out
 .no:
     xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 ; fat16ScanSector(rdi = out record) -> eax = 0 found, 1 no match in this
@@ -275,7 +488,7 @@ fat16ScanSector:
     mov [rel fatLfnChecksum], ecx
     lea rdi, [rel fatLfnBuf]
     xor eax, eax
-    mov ecx, 261
+    mov ecx, 522
     cld
     rep stosb
 .lfnCont:
@@ -291,7 +504,7 @@ fat16ScanSector:
     imul eax, eax, 13
     mov r14d, eax
     lea rbp, [rel fatLfnBuf]
-    add rbp, r14
+    lea rbp, [rbp + r14*2]
     xor r15d, r15d
 .chars:
     cmp r15d, 13
@@ -321,13 +534,7 @@ fat16ScanSector:
     jz .next
     cmp edx, 0xFFFF
     je .next
-    cmp edx, 0x7F
-    ja .nonAscii
-    mov [rbp + r15], dl
-    jmp .charStored
-.nonAscii:
-    mov byte [rbp + r15], 0xFF
-.charStored:
+    mov [rbp + r15*2], dx
     mov ecx, r14d
     add ecx, r15d
     inc ecx
@@ -1450,9 +1657,9 @@ fat16BuildShortEntry:
     ret
 
 ; fat16StoreLfn(rdi = record with cluster 0, size 4, lba 12, offset 16,
-; esi = LFN entry count, rdx = leaf pointer, ecx = leaf length) -> eax = 0
-; ok, -1 on error. Writes the LFN entries in reverse sequence order with
-; UTF-16 ASCII code units and the short name checksum, then the short
+; esi = LFN entry count, rdx = UTF-16 leaf pointer, ecx = code unit count)
+; -> eax = 0 ok, -1 on error. Writes the LFN entries in reverse sequence
+; order with UTF-16 code units and the short name checksum, then the short
 ; entry, all into the same directory sector.
 fat16StoreLfn:
     push rbx
@@ -1530,7 +1737,7 @@ fat16StoreLfn:
     xor edx, edx
     jmp .place
 .fromName:
-    movzx edx, byte [r14 + rdx]
+    movzx edx, word [r14 + rdx*2]
 .place:
     cmp ecx, 5
     jb .first5
@@ -1659,8 +1866,9 @@ fat16ClearSlots:
 ; existing file or creates a new one in an existing parent directory,
 ; truncating old clusters, allocating a fresh chain in every FAT copy and
 ; zeroing the tail of the last sector. Plain uppercase 8.3 names get one
-; short entry. Other ASCII names get LFN entries with a generated alias
-; such as NAME~1.TXT, with a suffix retry when the alias already exists.
+; short entry. Other names get LFN entries with UTF-16 names decoded from
+; UTF-8 and a generated alias such as NAME~1.TXT, with a suffix retry
+; when the alias already exists.
 fat16WriteFile:
     push rbx
     push r12
@@ -1727,15 +1935,13 @@ fat16WriteFile:
     test eax, eax
     jz .plainSetup
     mov rdi, [rsp + 24]
-    mov ecx, [rsp + 32]
-    xor edx, edx
-.asciiCheck:
-    cmp edx, ecx
-    jae .lfnSetup
-    cmp byte [rdi + rdx], 0x80
-    jae .failPop
-    inc edx
-    jmp .asciiCheck
+    mov esi, [rsp + 32]
+    lea rdx, [rel fatWideBuf]
+    call fat16Utf8ToUtf16
+    cmp eax, -1
+    je .failPop
+    mov [rsp + 88], eax
+    jmp .lfnSetup
 .plainSetup:
     mov rdi, [rsp + 24]
     mov esi, [rsp + 32]
@@ -1785,7 +1991,7 @@ fat16WriteFile:
     inc ebx
     jmp .aliasTry
 .aliasChosen:
-    mov eax, [rsp + 32]
+    mov eax, [rsp + 88]
     add eax, 13
     xor edx, edx
     mov ecx, 13
@@ -1813,7 +2019,7 @@ fat16WriteFile:
     mov eax, [rsp + 44]
     test eax, eax
     jz .existingPlain
-    mov eax, [rsp + 32]
+    mov eax, [rsp + 88]
     add eax, 13
     xor edx, edx
     mov ecx, 13
@@ -1917,8 +2123,8 @@ fat16WriteFile:
     je .newPlain
     lea rdi, [rsp]
     mov esi, [rsp + 80]
-    mov rdx, [rsp + 24]
-    mov ecx, [rsp + 32]
+    lea rdx, [rel fatWideBuf]
+    mov ecx, [rsp + 88]
     call fat16StoreLfn
     test eax, eax
     jnz .writeFail
