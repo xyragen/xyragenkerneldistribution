@@ -324,6 +324,234 @@ sysApplyCreate:
     pop rbx
     ret
 
+; sysBuildStack(rdi = new root, rsi = stack top, rdx = kernel path,
+; rcx = path length, r8 = argv block user pointer, r9 = envp block user
+; pointer) -> rax = initial user RSP or negative errno. Writes argc, argv
+; pointers terminated by NULL, envp pointers terminated by NULL, and the
+; argument strings below them. A block is a u64 count followed by count
+; entries of {u64 pointer, u64 length}; a zero argv block passes the path
+; as the only argument and a zero envp block passes an empty environment.
+sysBuildStack:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 352
+    mov [rsp + 0], r8
+    mov [rsp + 8], r9
+    mov [rsp + 16], rdx
+    mov [rsp + 24], rcx
+    mov r12, rdi
+    mov r13, rsi
+    mov rax, [rel currentThread]
+    mov rbx, [rax + THREAD_CR3]
+    mov rax, [rsp + 0]
+    test rax, rax
+    jz .argvDefault
+    lea rdi, [rsp + 304]
+    mov rsi, [rsp + 0]
+    mov edx, 8
+    mov rcx, rbx
+    call userCopyFromUser
+    test eax, eax
+    jnz .fault
+    mov r14, [rsp + 304]
+    cmp r14, 8
+    ja .tooBig
+    xor r15d, r15d
+.argvLoop:
+    cmp r15, r14
+    jae .argvReady
+    mov rax, r15
+    shl rax, 4
+    add rax, 8
+    add rax, [rsp + 0]
+    lea rdi, [rsp + 312]
+    mov rsi, rax
+    mov edx, 16
+    mov rcx, rbx
+    call userCopyFromUser
+    test eax, eax
+    jnz .fault
+    mov rdx, [rsp + 320]
+    cmp rdx, 120
+    ja .tooBig
+    lea rdi, [rsp + 176]
+    mov rsi, [rsp + 312]
+    mov rcx, rbx
+    call userCopyFromUser
+    test eax, eax
+    jnz .fault
+    mov rdx, [rsp + 320]
+    mov byte [rsp + 176 + rdx], 0
+    sub r13, rdx
+    dec r13
+    mov rdi, r13
+    lea rsi, [rsp + 176]
+    inc rdx
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    mov [rsp + 32 + r15 * 8], r13
+    inc r15
+    jmp .argvLoop
+.argvDefault:
+    mov r14, [rsp + 24]
+    cmp r14, 120
+    ja .tooBig
+    lea rdi, [rsp + 176]
+    mov rsi, [rsp + 16]
+    mov rcx, r14
+    cld
+    rep movsb
+    mov byte [rsp + 176 + r14], 0
+    sub r13, r14
+    dec r13
+    mov rdi, r13
+    lea rsi, [rsp + 176]
+    lea rdx, [r14 + 1]
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    mov [rsp + 32], r13
+    mov r14d, 1
+.argvReady:
+    mov rax, [rsp + 8]
+    test rax, rax
+    jz .envpEmpty
+    lea rdi, [rsp + 304]
+    mov rsi, [rsp + 8]
+    mov edx, 8
+    mov rcx, rbx
+    call userCopyFromUser
+    test eax, eax
+    jnz .fault
+    mov rbp, [rsp + 304]
+    cmp rbp, 8
+    ja .tooBig
+    xor r15d, r15d
+.envpLoop:
+    cmp r15, rbp
+    jae .envpReady
+    mov rax, r15
+    shl rax, 4
+    add rax, 8
+    add rax, [rsp + 8]
+    lea rdi, [rsp + 312]
+    mov rsi, rax
+    mov edx, 16
+    mov rcx, rbx
+    call userCopyFromUser
+    test eax, eax
+    jnz .fault
+    mov rdx, [rsp + 320]
+    cmp rdx, 120
+    ja .tooBig
+    lea rdi, [rsp + 176]
+    mov rsi, [rsp + 312]
+    mov rcx, rbx
+    call userCopyFromUser
+    test eax, eax
+    jnz .fault
+    mov rdx, [rsp + 320]
+    mov byte [rsp + 176 + rdx], 0
+    sub r13, rdx
+    dec r13
+    mov rdi, r13
+    lea rsi, [rsp + 176]
+    inc rdx
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    mov [rsp + 104 + r15 * 8], r13
+    inc r15
+    jmp .envpLoop
+.envpEmpty:
+    xor ebp, ebp
+.envpReady:
+    and r13, -16
+    mov qword [rsp + 328], 0
+    sub r13, 8
+    mov rdi, r13
+    lea rsi, [rsp + 328]
+    mov edx, 8
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    mov r15, rbp
+.envPush:
+    test r15, r15
+    jz .envPushed
+    dec r15
+    mov rax, [rsp + 104 + r15 * 8]
+    mov [rsp + 336], rax
+    sub r13, 8
+    mov rdi, r13
+    lea rsi, [rsp + 336]
+    mov edx, 8
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    jmp .envPush
+.envPushed:
+    sub r13, 8
+    mov rdi, r13
+    lea rsi, [rsp + 328]
+    mov edx, 8
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    mov r15, r14
+.argvPush:
+    test r15, r15
+    jz .argvPushed
+    dec r15
+    mov rax, [rsp + 32 + r15 * 8]
+    mov [rsp + 336], rax
+    sub r13, 8
+    mov rdi, r13
+    lea rsi, [rsp + 336]
+    mov edx, 8
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    jmp .argvPush
+.argvPushed:
+    mov [rsp + 336], r14
+    sub r13, 8
+    mov rdi, r13
+    lea rsi, [rsp + 336]
+    mov edx, 8
+    mov rcx, r12
+    call userCopyToUser
+    test eax, eax
+    jnz .fault
+    mov rax, r13
+    jmp .out
+.tooBig:
+    mov rax, -E2BIG
+    jmp .out
+.fault:
+    mov rax, -EFAULT
+.out:
+    add rsp, 352
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
 ; syscallDispatch(rdi = pointer to saved register frame)
 syscallDispatch:
     push rbx
@@ -368,6 +596,8 @@ syscallDispatch:
     cmp rax, SYS_WRITE_FD
     je .writeFd
     cmp rax, SYS_EXEC
+    je .execDefault
+    cmp rax, SYS_EXECVE
     je .exec
     cmp rax, SYS_MKDIR
     je .mkdir
@@ -1337,11 +1567,20 @@ syscallDispatch:
 ; space is installed before the old one is freed. Errors use POSIX negative
 ; error numbers and leave the caller address space unchanged.
 .exec:
+    mov r8, [r12 + REGS_RDX]
+    mov r9, [r12 + REGS_RCX]
+    jmp .execEntry
+.execDefault:
+    xor r8d, r8d
+    xor r9d, r9d
+.execEntry:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     test r13, r13
     jz .execInval
-    sub rsp, 160
+    sub rsp, 480
+    mov [rsp + 136], r8
+    mov [rsp + 144], r9
     mov rdi, rbx
     mov rsi, r13
     mov rdx, rsp
@@ -1349,6 +1588,7 @@ syscallDispatch:
     test eax, eax
     js .execPathErr
     mov r13d, eax
+    mov [rsp + 152], r13d
     test r13d, r13d
     jz .execInvalPop
     mov rdi, rsp
@@ -1393,6 +1633,16 @@ syscallDispatch:
     call userStackMap
     test rax, rax
     jz .execStackFail
+    mov [rsp + 88], rax
+    mov rdi, [rsp + 80]
+    mov rsi, [rsp + 88]
+    lea rdx, [rsp]
+    mov ecx, [rsp + 152]
+    mov r8, [rsp + 136]
+    mov r9, [rsp + 144]
+    call sysBuildStack
+    test rax, rax
+    js .execArgsFail
     mov [rsp + 88], rax
     mov rdi, [rsp + 64]
     call kfree
@@ -1450,9 +1700,12 @@ syscallDispatch:
     mov rax, [rsp + 88]
     mov [r12 + REGS_RSP], rax
     mov qword [r12 + REGS_RFLAGS], 0x202
-    add rsp, 160
+    add rsp, 480
     xor eax, eax
     jmp .ret
+.execArgsFail:
+    mov r15, rax
+    jmp .execBadDestroy
 .execSrchDestroy:
     mov r15, -ESRCH
     jmp .execBadDestroy
@@ -1476,7 +1729,7 @@ syscallDispatch:
     mov rdi, [rsp + 64]
     call kfree
     mov rax, r15
-    add rsp, 160
+    add rsp, 480
     jmp .ret
 .execNoentPop:
     mov rax, -ENOENT
@@ -1492,7 +1745,7 @@ syscallDispatch:
     jmp .execPopRet
 .execPathErr:
     movsxd rax, eax
-    add rsp, 160
+    add rsp, 480
     jmp .ret
 .execInvalPop:
     mov rax, -EINVAL
@@ -1501,7 +1754,7 @@ syscallDispatch:
     mov rax, -EFAULT
     jmp .execPopRet
 .execPopRet:
-    add rsp, 160
+    add rsp, 480
     jmp .ret
 .execNametoolong:
     mov rax, -ENAMETOOLONG
