@@ -1,26 +1,34 @@
 ; Copyright (C) 2026 Xyragen
 ; SPDX-License-Identifier: GPL-3.0-or-later
 
-; In-memory file system. Sixteen fixed nodes with names up to 24 bytes and
-; files up to 8192 bytes. Reads and writes take a byte offset; writes extend
-; the file up to the limit and truncate resets the size.
+; In-memory file system. Sixteen fixed nodes with paths up to 48 bytes and
+; files up to 8192 bytes. A node is a file or a directory; the root
+; directory is implicit. Paths are slash separated relative names such as
+; "dir/file". A node can be created only when its parent directory exists.
 
 %include "vfs.inc"
 
 global vfsInit
 global vfsFind
 global vfsCreate
+global vfsMkdir
+global vfsUnlink
 global vfsTruncate
 global vfsRead
 global vfsWrite
 global vfsSize
+global vfsType
 
 %define NODE_NAME       0
-%define NODE_NAMELEN    24
-%define NODE_SIZE       28
-%define NODE_USED       32
-%define NODE_DATA       40
-%define NODE_STRIDE     8232
+%define NODE_NAMELEN    48
+%define NODE_SIZE       52
+%define NODE_USED       56
+%define NODE_TYPE       60
+%define NODE_DATA       64
+%define NODE_STRIDE     8256
+
+%define NODE_TYPE_FILE  0
+%define NODE_TYPE_DIR   1
 
 section .bss
 alignb 16
@@ -58,7 +66,7 @@ vfsNode:
     xor eax, eax
     ret
 
-; vfsFind(rdi = name, esi = length) -> eax = id 1..16, or -1.
+; vfsFind(rdi = path, esi = length) -> eax = id 1..16, or -1.
 vfsFind:
     push rbx
     push r12
@@ -106,31 +114,85 @@ vfsFind:
     pop rbx
     ret
 
-; vfsCreate(rdi = name, esi = length) -> eax = id or -1 when full or present.
-vfsCreate:
+; vfsParentOk(rdi = path, esi = length) -> eax = 1 when the parent directory
+; exists or is the implicit root, 0 otherwise. A trailing slash is rejected.
+vfsParentOk:
     push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13d, esi
+    cmp r13d, 1
+    jbe .root
+    mov ecx, r13d
+    dec ecx
+.scan:
+    cmp ecx, 0
+    jl .root
+    cmp byte [r12 + rcx], '/'
+    je .found
+    dec ecx
+    jmp .scan
+.found:
+    lea eax, [ecx + 1]
+    cmp eax, r13d
+    je .bad
+    test ecx, ecx
+    jz .root
+    mov rdi, r12
+    mov esi, ecx
+    call vfsFind
+    cmp eax, -1
+    je .bad
+    mov edi, eax
+    call vfsNode
+    test rax, rax
+    jz .bad
+    cmp dword [rax + NODE_TYPE], NODE_TYPE_DIR
+    jne .bad
+.root:
+    mov eax, 1
+    jmp .out
+.bad:
+    xor eax, eax
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; vfsCreateNode(rdi = path, esi = length, edx = node type) -> eax = id or -1.
+vfsCreateNode:
+    push rbx
+    push rbp
     push r12
     push r13
     push r14
     push r15
-    test esi, esi
-    jz .fail
-    cmp esi, RAMFS_NAME_MAX
-    ja .fail
     mov r12, rdi
     mov r13d, esi
+    mov r14d, edx
+    test r13d, r13d
+    jz .fail
+    cmp r13d, RAMFS_NAME_MAX
+    ja .fail
     call vfsFind
     cmp eax, -1
     jne .fail
+    mov rdi, r12
+    mov esi, r13d
+    call vfsParentOk
+    test eax, eax
+    jz .fail
     lea rbx, [rel vfsNodes]
-    mov r14d, 1
+    mov r15d, 1
 .loop:
-    cmp r14d, RAMFS_MAX_FILES
+    cmp r15d, RAMFS_MAX_FILES
     ja .fail
     cmp dword [rbx + NODE_USED], 0
     je .found
     add rbx, NODE_STRIDE
-    inc r14d
+    inc r15d
     jmp .loop
 .found:
     xor ecx, ecx
@@ -145,7 +207,8 @@ vfsCreate:
     mov [rbx + NODE_NAMELEN], r13d
     mov dword [rbx + NODE_SIZE], 0
     mov dword [rbx + NODE_USED], 1
-    mov eax, r14d
+    mov [rbx + NODE_TYPE], r14d
+    mov eax, r15d
     jmp .out
 .fail:
     mov eax, -1
@@ -154,14 +217,96 @@ vfsCreate:
     pop r14
     pop r13
     pop r12
+    pop rbp
     pop rbx
     ret
 
-; vfsTruncate(edi = id) -> eax = 0 ok, -1 bad id.
+; vfsCreate(rdi = path, esi = length) -> eax = id or -1 when full, present
+; or the parent directory is missing.
+vfsCreate:
+    mov edx, NODE_TYPE_FILE
+    jmp vfsCreateNode
+
+; vfsMkdir(rdi = path, esi = length) -> eax = id or -1.
+vfsMkdir:
+    mov edx, NODE_TYPE_DIR
+    jmp vfsCreateNode
+
+; vfsUnlink(rdi = path, esi = length) -> eax = 0 ok, -1 when missing or the
+; directory still has children.
+vfsUnlink:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    call vfsFind
+    cmp eax, -1
+    je .fail
+    mov edi, eax
+    call vfsNode
+    test rax, rax
+    jz .fail
+    mov r15, rax
+    cmp dword [r15 + NODE_TYPE], NODE_TYPE_DIR
+    jne .remove
+    lea rbx, [rel vfsNodes]
+    xor ebp, ebp
+.childLoop:
+    cmp ebp, RAMFS_MAX_FILES
+    jae .remove
+    cmp dword [rbx + NODE_USED], 0
+    je .next
+    cmp rbx, r15
+    je .next
+    mov eax, [rbx + NODE_NAMELEN]
+    lea ecx, [r13d + 1]
+    cmp eax, ecx
+    jb .next
+    xor ecx, ecx
+.cmp:
+    cmp ecx, r13d
+    jae .cmpSlash
+    mov al, [rbx + rcx]
+    cmp al, [r12 + rcx]
+    jne .next
+    inc ecx
+    jmp .cmp
+.cmpSlash:
+    cmp byte [rbx + r13], '/'
+    je .fail
+.next:
+    add rbx, NODE_STRIDE
+    inc ebp
+    jmp .childLoop
+.remove:
+    mov dword [r15 + NODE_USED], 0
+    mov dword [r15 + NODE_NAMELEN], 0
+    mov dword [r15 + NODE_SIZE], 0
+    mov dword [r15 + NODE_TYPE], 0
+    xor eax, eax
+    jmp .out
+.fail:
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; vfsTruncate(edi = id) -> eax = 0 ok, -1 bad id or directory.
 vfsTruncate:
     call vfsNode
     test rax, rax
     jz .fail
+    cmp dword [rax + NODE_TYPE], NODE_TYPE_FILE
+    jne .fail
     mov dword [rax + NODE_SIZE], 0
     xor eax, eax
     ret
@@ -175,6 +320,17 @@ vfsSize:
     test rax, rax
     jz .fail
     mov eax, [rax + NODE_SIZE]
+    ret
+.fail:
+    mov eax, -1
+    ret
+
+; vfsType(edi = id) -> eax = 0 file, 1 directory, -1 bad id.
+vfsType:
+    call vfsNode
+    test rax, rax
+    jz .fail
+    mov eax, [rax + NODE_TYPE]
     ret
 .fail:
     mov eax, -1
@@ -196,6 +352,8 @@ vfsRead:
     call vfsNode
     test rax, rax
     jz .fail
+    cmp dword [rax + NODE_TYPE], NODE_TYPE_FILE
+    jne .fail
     mov rbx, rax
     mov eax, [rbx + NODE_SIZE]
     cmp r13d, eax
@@ -243,6 +401,8 @@ vfsWrite:
     call vfsNode
     test rax, rax
     jz .fail
+    cmp dword [rax + NODE_TYPE], NODE_TYPE_FILE
+    jne .fail
     mov rbx, rax
     cmp r13d, RAMFS_FILE_MAX
     jae .zero

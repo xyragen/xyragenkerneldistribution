@@ -162,6 +162,83 @@ start:
     test rax, rax
     jnz .failFile
 
+    ; Directories: mkdir, a file inside, missing parent reject, unlink.
+    lea rdi, [rel dirName]
+    mov esi, dirNameEnd - dirName
+    mov eax, SYS_MKDIR
+    int 0x80
+    test rax, rax
+    jnz .failDir
+    lea rdi, [rel dirName]
+    mov esi, dirNameEnd - dirName
+    mov eax, SYS_MKDIR
+    int 0x80
+    cmp rax, -1
+    jne .failDir
+    ; Opening a directory is rejected.
+    lea rdi, [rel dirName]
+    mov esi, dirNameEnd - dirName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -1
+    jne .failDir
+    lea rdi, [rel nestedName]
+    mov esi, nestedNameEnd - nestedName
+    mov edx, 1
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failDir
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel nestedData]
+    mov edx, nestedDataEnd - nestedData
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    cmp rax, nestedDataEnd - nestedData
+    jne .failDir
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failDir
+    ; Unlink of a non-empty directory is rejected.
+    lea rdi, [rel dirName]
+    mov esi, dirNameEnd - dirName
+    mov eax, SYS_UNLINK
+    int 0x80
+    cmp rax, -1
+    jne .failDir
+    ; A file inside a missing directory cannot be created.
+    lea rdi, [rel missingParentName]
+    mov esi, missingParentNameEnd - missingParentName
+    mov edx, 1
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -1
+    jne .failDir
+    ; Unlink the file first, then the directory.
+    lea rdi, [rel nestedName]
+    mov esi, nestedNameEnd - nestedName
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failDir
+    lea rdi, [rel nestedName]
+    mov esi, nestedNameEnd - nestedName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -1
+    jne .failDir
+    lea rdi, [rel dirName]
+    mov esi, dirNameEnd - dirName
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failDir
+
     ; exec: a missing file fails and leaves the process alive.
     lea rdi, [rel badExecName]
     mov esi, badExecNameEnd - badExecName
@@ -305,6 +382,9 @@ start:
     jmp .exit
 .failExec:
     mov edi, 12
+    jmp .exit
+.failDir:
+    mov edi, 14
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -325,6 +405,14 @@ execFileName: db "exec.elf"
 execFileNameEnd:
 badExecName: db "missing.elf"
 badExecNameEnd:
+dirName: db "mydir"
+dirNameEnd:
+nestedName: db "mydir/note.txt"
+nestedNameEnd:
+missingParentName: db "nodir/x"
+missingParentNameEnd:
+nestedData: db "nested file"
+nestedDataEnd:
 
 section .bss
 alignb 8

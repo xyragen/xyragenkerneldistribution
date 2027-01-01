@@ -24,6 +24,8 @@
 %define SYS_READ                16
 %define SYS_WRITE_FD            17
 %define SYS_EXEC                18
+%define SYS_MKDIR               19
+%define SYS_UNLINK              20
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000

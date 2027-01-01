@@ -5,16 +5,20 @@
 ; reads, truncate, size and table limit.
 
 global runFsTests
+global runFsDirTests
 
 extern testPass
 extern testFail
 extern vfsInit
 extern vfsFind
 extern vfsCreate
+extern vfsMkdir
+extern vfsUnlink
 extern vfsTruncate
 extern vfsRead
 extern vfsWrite
 extern vfsSize
+extern vfsType
 
 section .rodata
 nameRamfs: db "ramfs files", 0
@@ -146,6 +150,152 @@ runFsTests:
     lea rsi, [rel reasonRamfs]
     call testFail
 .done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+section .rodata
+nameDirs: db "ramfs directories", 0
+reasonDirs: db "ramfs mkdir, path parent, unlink, type or directory write failed", 0
+nameD1: db "d1"
+nameD2: db "d2"
+nameSub: db "d2/sub"
+nameNested: db "d1/f"
+nameMissing: db "nodir/f"
+nameTrail: db "d4/"
+dirData: db "abc"
+
+section .text
+
+; Directory tests: mkdir, duplicate reject, trailing slash reject, file in a
+; missing parent reject, type checks, directory write reject, unlink of a
+; non-empty directory reject, unlink order and nested directories.
+runFsDirTests:
+    push rbx
+    push r12
+    push r13
+    push r14
+    call vfsInit
+    lea rdi, [rel nameD1]
+    mov esi, 2
+    call vfsMkdir
+    test eax, eax
+    js .fail
+    lea rdi, [rel nameD1]
+    mov esi, 2
+    call vfsMkdir
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameTrail]
+    mov esi, 3
+    call vfsMkdir
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameD1]
+    mov esi, 2
+    call vfsFind
+    test eax, eax
+    js .fail
+    mov ebx, eax
+    mov edi, eax
+    call vfsType
+    cmp eax, 1
+    jne .fail
+    mov edi, ebx
+    xor esi, esi
+    lea rdx, [rel dirData]
+    mov ecx, 2
+    call vfsWrite
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameMissing]
+    mov esi, 7
+    call vfsCreate
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameNested]
+    mov esi, 4
+    call vfsCreate
+    test eax, eax
+    js .fail
+    mov r12d, eax
+    mov edi, eax
+    call vfsType
+    test eax, eax
+    jnz .fail
+    mov edi, r12d
+    xor esi, esi
+    lea rdx, [rel dirData]
+    mov ecx, 3
+    call vfsWrite
+    cmp eax, 3
+    jne .fail
+    mov edi, r12d
+    call vfsSize
+    cmp eax, 3
+    jne .fail
+    lea rdi, [rel nameD1]
+    mov esi, 2
+    call vfsUnlink
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameNested]
+    mov esi, 4
+    call vfsUnlink
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel nameNested]
+    mov esi, 4
+    call vfsFind
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameD1]
+    mov esi, 2
+    call vfsUnlink
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel nameD1]
+    mov esi, 2
+    call vfsUnlink
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameD2]
+    mov esi, 2
+    call vfsMkdir
+    test eax, eax
+    js .fail
+    lea rdi, [rel nameSub]
+    mov esi, 6
+    call vfsMkdir
+    test eax, eax
+    js .fail
+    lea rdi, [rel nameD2]
+    mov esi, 2
+    call vfsUnlink
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameSub]
+    mov esi, 6
+    call vfsUnlink
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel nameD2]
+    mov esi, 2
+    call vfsUnlink
+    test eax, eax
+    jnz .fail
+    call vfsInit
+    lea rdi, [rel nameDirs]
+    call testPass
+    jmp .out
+.fail:
+    call vfsInit
+    lea rdi, [rel nameDirs]
+    lea rsi, [rel reasonDirs]
+    call testFail
+.out:
     pop r14
     pop r13
     pop r12

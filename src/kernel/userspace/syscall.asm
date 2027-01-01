@@ -43,6 +43,9 @@ extern procRemove
 extern procGet
 extern vfsFind
 extern vfsCreate
+extern vfsMkdir
+extern vfsUnlink
+extern vfsType
 extern vfsTruncate
 extern vfsRead
 extern vfsWrite
@@ -121,6 +124,10 @@ syscallDispatch:
     je .writeFd
     cmp rax, SYS_EXEC
     je .exec
+    cmp rax, SYS_MKDIR
+    je .mkdir
+    cmp rax, SYS_UNLINK
+    je .unlink
     mov rax, -1
     jmp .ret
 
@@ -231,6 +238,7 @@ syscallDispatch:
 
 .pipe:
     call pipeCreate
+    movsxd rax, eax
     jmp .ret
 
 .pipeWrite:
@@ -372,6 +380,7 @@ syscallDispatch:
     jz .waitBad
     mov rdi, [r12 + REGS_RDI]
     call procWait
+    movsxd rax, eax
     jmp .ret
 .waitBad:
     mov rax, -1
@@ -389,7 +398,7 @@ syscallDispatch:
     jz .openBad
     test r13, r13
     jz .openBad
-    sub rsp, 32
+    sub rsp, 64
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     mov rdi, rsp
@@ -412,6 +421,10 @@ syscallDispatch:
     js .openBadPop
 .openFound:
     mov ebx, eax
+    mov edi, ebx
+    call vfsType
+    test eax, eax
+    jnz .openBadPop
     test r14, O_TRUNC
     jz .openNoTrunc
     mov edi, ebx
@@ -439,10 +452,10 @@ syscallDispatch:
     mov [rcx + r8 + PROC_FDS], ebx
     mov dword [rcx + r8 + PROC_FDS + 4], 0
     mov eax, edx
-    add rsp, 32
+    add rsp, 64
     jmp .ret
 .openBadPop:
-    add rsp, 32
+    add rsp, 64
 .openBad:
     mov rax, -1
     jmp .ret
@@ -594,7 +607,7 @@ syscallDispatch:
     jz .execBad
     test r13, r13
     jz .execBad
-    sub rsp, 96
+    sub rsp, 160
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     mov rdi, rsp
@@ -608,7 +621,7 @@ syscallDispatch:
     call vfsFind
     test eax, eax
     js .execBadPop
-    mov [rsp + 88], rax
+    mov [rsp + 120], rax
     mov edi, eax
     call vfsSize
     test eax, eax
@@ -620,8 +633,8 @@ syscallDispatch:
     call kmalloc
     test rax, rax
     jz .execBadPop
-    mov [rsp + 32], rax
-    mov edi, [rsp + 88]
+    mov [rsp + 64], rax
+    mov edi, [rsp + 120]
     xor esi, esi
     mov rdx, rax
     mov ecx, r13d
@@ -631,23 +644,23 @@ syscallDispatch:
     call userSpaceAlloc
     test rax, rax
     jz .execBadFree
-    mov [rsp + 48], rax
+    mov [rsp + 80], rax
     mov rdi, rax
     movzx esi, byte [rel pagingLevel]
-    mov rdx, [rsp + 32]
+    mov rdx, [rsp + 64]
     call userLoadElf
     test rax, rax
     jz .execBadDestroy
-    mov [rsp + 40], rax
-    mov rdi, [rsp + 48]
+    mov [rsp + 72], rax
+    mov rdi, [rsp + 80]
     movzx esi, byte [rel pagingLevel]
     call userStackMap
     test rax, rax
     jz .execBadDestroy
-    mov [rsp + 56], rax
-    mov rdi, [rsp + 32]
+    mov [rsp + 88], rax
+    mov rdi, [rsp + 64]
     call kfree
-    mov qword [rsp + 32], 0
+    mov qword [rsp + 64], 0
 
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
@@ -656,14 +669,14 @@ syscallDispatch:
     call procGet
     test rax, rax
     jz .execBadDestroy
-    mov [rsp + 80], rax
+    mov [rsp + 112], rax
     mov ecx, [rax + PROC_OWNSROOT]
-    mov [rsp + 92], ecx
+    mov [rsp + 128], ecx
     mov rcx, [rax + PROC_ROOT]
-    mov [rsp + 64], rcx
+    mov [rsp + 96], rcx
     mov ecx, [rax + PROC_LEVEL]
-    mov [rsp + 72], ecx
-    mov rcx, [rsp + 48]
+    mov [rsp + 104], ecx
+    mov rcx, [rsp + 80]
     mov [rax + PROC_ROOT], rcx
     movzx ecx, byte [rel pagingLevel]
     mov [rax + PROC_LEVEL], ecx
@@ -675,14 +688,14 @@ syscallDispatch:
     rep stosq
 
     mov rax, [rel currentThread]
-    mov rcx, [rsp + 48]
+    mov rcx, [rsp + 80]
     mov [rax + THREAD_CR3], rcx
     mov cr3, rcx
-    mov ecx, [rsp + 92]
+    mov ecx, [rsp + 128]
     test ecx, ecx
     jz .execNoDestroy
-    mov rdi, [rsp + 64]
-    mov esi, [rsp + 72]
+    mov rdi, [rsp + 96]
+    mov esi, [rsp + 104]
     call userSpaceDestroy
 .execNoDestroy:
     mov qword [r12 + REGS_R15], 0
@@ -699,24 +712,93 @@ syscallDispatch:
     mov qword [r12 + REGS_RDX], 0
     mov qword [r12 + REGS_RCX], 0
     mov qword [r12 + REGS_RBX], 0
-    mov rax, [rsp + 40]
+    mov rax, [rsp + 72]
     mov [r12 + REGS_RIP], rax
-    mov rax, [rsp + 56]
+    mov rax, [rsp + 88]
     mov [r12 + REGS_RSP], rax
     mov qword [r12 + REGS_RFLAGS], 0x202
-    add rsp, 96
+    add rsp, 160
     xor eax, eax
     jmp .ret
 .execBadDestroy:
-    mov rdi, [rsp + 48]
+    mov rdi, [rsp + 80]
     movzx esi, byte [rel pagingLevel]
     call userSpaceDestroy
 .execBadFree:
-    mov rdi, [rsp + 32]
+    mov rdi, [rsp + 64]
     call kfree
 .execBadPop:
-    add rsp, 96
+    add rsp, 160
 .execBad:
+    mov rax, -1
+    jmp .ret
+
+; mkdir(rdi = path pointer, rsi = path length): creates a directory node.
+.mkdir:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .mkdirBad
+    test r13, r13
+    jz .mkdirBad
+    sub rsp, 64
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .mkdirBadPop
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsMkdir
+    test eax, eax
+    js .mkdirBadPop
+    xor eax, eax
+    add rsp, 64
+    jmp .ret
+.mkdirBadPop:
+    add rsp, 64
+.mkdirBad:
+    mov rax, -1
+    jmp .ret
+
+; unlink(rdi = path pointer, rsi = path length): removes a file or an empty
+; directory node.
+.unlink:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov rdi, rbx
+    mov rsi, r13
+    mov edx, RAMFS_NAME_MAX
+    call userCheckBuffer
+    test eax, eax
+    jz .unlinkBad
+    test r13, r13
+    jz .unlinkBad
+    sub rsp, 64
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    mov rdi, rsp
+    mov rsi, rbx
+    mov rdx, r13
+    call userCopyFromUser
+    test eax, eax
+    jnz .unlinkBadPop
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsUnlink
+    movsxd rax, eax
+    add rsp, 64
+    jmp .ret
+.unlinkBadPop:
+    add rsp, 64
+.unlinkBad:
     mov rax, -1
     jmp .ret
 
