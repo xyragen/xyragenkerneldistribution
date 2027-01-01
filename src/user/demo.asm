@@ -1418,6 +1418,42 @@ start:
     cmp rax, 33 << 8
     jne .failExec
 
+    ; execve passes argv and envp to the new image. Build the user
+    ; argument blocks in the data page first.
+    lea rdi, [rel execArgBlock]
+    mov qword [rdi], 2
+    lea rax, [rel execArgName]
+    mov [rdi + 8], rax
+    mov qword [rdi + 16], 8
+    lea rax, [rel execArgExtra]
+    mov [rdi + 24], rax
+    mov qword [rdi + 32], 5
+    lea rdi, [rel execEnvBlock]
+    mov qword [rdi], 1
+    lea rax, [rel execEnvLine]
+    mov [rdi + 8], rax
+    mov qword [rdi + 16], 5
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failExecve
+    jnz .execveParent
+    lea rdi, [rel execFileName]
+    mov esi, execFileNameEnd - execFileName
+    lea rdx, [rel execArgBlock]
+    lea rcx, [rel execEnvBlock]
+    mov eax, SYS_EXECVE
+    int 0x80
+    mov edi, 14
+    mov eax, SYS_EXIT
+    int 0x80
+.execveParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 54 << 8
+    jne .failExecve
+
     mov eax, SYS_YIELD
     int 0x80
     mov edi, 2
@@ -1581,6 +1617,9 @@ start:
     jmp .exit
 .failSig:
     mov edi, 29
+    jmp .exit
+.failExecve:
+    mov edi, 30
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -1604,6 +1643,9 @@ wdMissingEnd:
 wdRoot: db "/"
 wdData: db "cwddata"
 wdDataEnd:
+execArgName: db "exec.elf"
+execArgExtra: db "hello"
+execEnvLine: db "XKD=1"
 permName: db "permf"
 permNameEnd:
 umaskName: db "umaskf"
@@ -1657,3 +1699,5 @@ fileBuf: resb 32
 listBuf: resb 8
 inheritBuf: resb 8
 statBuf: resb 24
+execArgBlock: resb 48
+execEnvBlock: resb 24
