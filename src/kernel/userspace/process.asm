@@ -134,6 +134,10 @@ procCreate:
     mov dword [rbx + PROC_GID], 0
     mov dword [rbx + PROC_UMASK], 0x12
     mov dword [rbx + PROC_PENDING], 0
+    mov dword [rbx + PROC_FDFLAGS], 0
+    mov byte [rbx + PROC_FDFLAGS], FD_FL_READ
+    mov byte [rbx + PROC_FDFLAGS + 1], FD_FL_WRITE
+    mov byte [rbx + PROC_FDFLAGS + 2], FD_FL_WRITE
     jmp .out
 .fail:
     mov eax, -1
@@ -314,6 +318,8 @@ procCopyFds:
     mov ecx, PROC_FD_COUNT
     cld
     rep movsq
+    mov rdx, [rbx + PROC_FDFLAGS]
+    mov [rax + PROC_FDFLAGS], rdx
     ; Each inherited pipe end adds a reference to its pipe.
     xor r14d, r14d
 .refLoop:
