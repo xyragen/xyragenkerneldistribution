@@ -41,6 +41,7 @@ extern pipeAlloc
 extern pipeFdWrite
 extern pipeFdRead
 extern pipeRelease
+extern pipeRef
 extern procCreate
 extern procExit
 extern procSignal
@@ -651,6 +652,10 @@ syscallDispatch:
     je .setgid
     cmp rax, SYS_KILL
     je .kill
+    cmp rax, SYS_DUP
+    je .dup
+    cmp rax, SYS_DUP2
+    je .dup2
     mov rax, -ENOSYS
     jmp .ret
 
@@ -930,17 +935,21 @@ syscallDispatch:
     jmp .pipe2Scan
 .pipe2Have:
     mov eax, [rsp]
+    mov ecx, eax
     imul eax, eax, PROC_FD_SIZE
-    mov ecx, FD_SPECIAL | FD_PIPE
-    or ecx, r13d
-    mov [r14 + rax + PROC_FDS], ecx
+    mov edx, FD_SPECIAL | FD_PIPE
+    or edx, r13d
+    mov [r14 + rax + PROC_FDS], edx
     mov dword [r14 + rax + PROC_FDS + 4], 0
+    mov byte [r14 + PROC_FDFLAGS + rcx], FD_FL_READ
     mov eax, [rsp + 4]
+    mov ecx, eax
     imul eax, eax, PROC_FD_SIZE
-    mov ecx, FD_SPECIAL | FD_PIPE | FD_PIPE_WRITE
-    or ecx, r13d
-    mov [r14 + rax + PROC_FDS], ecx
+    mov edx, FD_SPECIAL | FD_PIPE | FD_PIPE_WRITE
+    or edx, r13d
+    mov [r14 + rax + PROC_FDS], edx
     mov dword [r14 + rax + PROC_FDS + 4], 0
+    mov byte [r14 + PROC_FDFLAGS + rcx], FD_FL_WRITE
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     mov rdi, rbx
@@ -954,13 +963,17 @@ syscallDispatch:
     jmp .ret
 .pipe2CopyFail:
     mov eax, [rsp]
+    mov ecx, eax
     imul eax, eax, PROC_FD_SIZE
     mov dword [r14 + rax + PROC_FDS], 0
     mov dword [r14 + rax + PROC_FDS + 4], 0
+    mov byte [r14 + PROC_FDFLAGS + rcx], 0
     mov eax, [rsp + 4]
+    mov ecx, eax
     imul eax, eax, PROC_FD_SIZE
     mov dword [r14 + rax + PROC_FDS], 0
     mov dword [r14 + rax + PROC_FDS + 4], 0
+    mov byte [r14 + PROC_FDFLAGS + rcx], 0
     add rsp, 16
     mov edi, r13d
     xor esi, esi
@@ -995,6 +1008,151 @@ syscallDispatch:
     jmp .ret
 .pipe2Fault:
     mov rax, -EFAULT
+    jmp .ret
+
+; dup(rdi = old descriptor) -> new descriptor or negative errno. The new
+; descriptor gets the same object, offset and access flags.
+.dup:
+    mov rbx, [r12 + REGS_RDI]
+    cmp rbx, PROC_FD_COUNT
+    jae .dupBadFd
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .dupSrch
+    call procGet
+    test rax, rax
+    jz .dupSrch
+    mov r13, rax
+    mov eax, ebx
+    imul eax, eax, PROC_FD_SIZE
+    mov r14d, [r13 + rax + PROC_FDS]
+    test r14d, r14d
+    jz .dupBadFd
+    mov edx, [r13 + rax + PROC_FDS + 4]
+    movzx r15d, byte [r13 + PROC_FDFLAGS + rbx]
+    xor ecx, ecx
+.dupScan:
+    cmp ecx, PROC_FD_COUNT
+    jae .dupMfile
+    mov eax, ecx
+    imul eax, eax, PROC_FD_SIZE
+    cmp dword [r13 + rax + PROC_FDS], 0
+    je .dupFound
+    inc ecx
+    jmp .dupScan
+.dupFound:
+    mov [r13 + rax + PROC_FDS], r14d
+    mov [r13 + rax + PROC_FDS + 4], edx
+    mov [r13 + PROC_FDFLAGS + rcx], r15b
+    mov edx, r14d
+    and edx, FD_SPECIAL | FD_PIPE
+    cmp edx, FD_SPECIAL | FD_PIPE
+    jne .dupRet
+    mov ebx, ecx
+    xor esi, esi
+    test r14d, FD_PIPE_WRITE
+    jz .dupRef
+    mov esi, 1
+.dupRef:
+    and r14d, FD_KIND_MASK
+    mov edi, r14d
+    call pipeRef
+    mov eax, ebx
+    jmp .ret
+.dupRet:
+    mov eax, ecx
+    jmp .ret
+.dupBadFd:
+    mov rax, -EBADF
+    jmp .ret
+.dupMfile:
+    mov rax, -EMFILE
+    jmp .ret
+.dupSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
+; dup2(rdi = old descriptor, rsi = new descriptor): closes new when open and
+; copies old into it. Returns new or a negative errno.
+.dup2:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    cmp rbx, PROC_FD_COUNT
+    jae .dup2BadFd
+    cmp r13, PROC_FD_COUNT
+    jae .dup2BadFd
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .dup2Srch
+    call procGet
+    test rax, rax
+    jz .dup2Srch
+    mov r14, rax
+    mov eax, ebx
+    imul eax, eax, PROC_FD_SIZE
+    mov r15d, [r14 + rax + PROC_FDS]
+    test r15d, r15d
+    jz .dup2BadFd
+    mov r8d, [r14 + rax + PROC_FDS + 4]
+    movzx r9d, byte [r14 + PROC_FDFLAGS + rbx]
+    cmp rbx, r13
+    je .dup2Same
+    mov eax, r13d
+    imul eax, eax, PROC_FD_SIZE
+    mov edi, [r14 + rax + PROC_FDS]
+    test edi, edi
+    jz .dup2Install
+    mov edx, edi
+    and edx, FD_SPECIAL | FD_PIPE
+    cmp edx, FD_SPECIAL | FD_PIPE
+    jne .dup2ClearNew
+    push r8
+    push r9
+    xor esi, esi
+    test edi, FD_PIPE_WRITE
+    jz .dup2Rel
+    mov esi, 1
+.dup2Rel:
+    and edi, FD_KIND_MASK
+    call pipeRelease
+    pop r9
+    pop r8
+.dup2ClearNew:
+    mov eax, r13d
+    imul eax, eax, PROC_FD_SIZE
+    mov dword [r14 + rax + PROC_FDS], 0
+    mov dword [r14 + rax + PROC_FDS + 4], 0
+.dup2Install:
+    mov eax, r13d
+    imul eax, eax, PROC_FD_SIZE
+    mov [r14 + rax + PROC_FDS], r15d
+    mov [r14 + rax + PROC_FDS + 4], r8d
+    mov [r14 + PROC_FDFLAGS + r13], r9b
+    mov edx, r15d
+    and edx, FD_SPECIAL | FD_PIPE
+    cmp edx, FD_SPECIAL | FD_PIPE
+    jne .dup2Done
+    mov edi, r15d
+    xor esi, esi
+    test r15d, FD_PIPE_WRITE
+    jz .dup2Ref
+    mov esi, 1
+.dup2Ref:
+    and edi, FD_KIND_MASK
+    call pipeRef
+.dup2Done:
+    mov rax, r13
+    jmp .ret
+.dup2Same:
+    mov rax, r13
+    jmp .ret
+.dup2BadFd:
+    mov rax, -EBADF
+    jmp .ret
+.dup2Srch:
+    mov rax, -ESRCH
     jmp .ret
 
 .fork:
@@ -1117,6 +1275,10 @@ syscallDispatch:
     jnz .openInval
     test r14d, ~O_FLAG_MASK
     jnz .openInval
+    mov eax, r14d
+    and eax, O_ACCMODE
+    cmp eax, O_ACCMODE
+    je .openInval
     sub rsp, 128
     mov rdi, rbx
     mov rsi, r13
@@ -1151,9 +1313,16 @@ syscallDispatch:
 .openExisting:
     mov ebx, eax
     mov edx, 1
-    test r14, O_WRONLY
-    jz .openWantTrunc
+    mov eax, r14d
+    and eax, O_ACCMODE
+    cmp eax, O_WRONLY
+    jne .openRwCheck
     mov edx, 2
+    jmp .openWantTrunc
+.openRwCheck:
+    cmp eax, O_RDWR
+    jne .openWantTrunc
+    mov edx, 3
 .openWantTrunc:
     test r14, O_TRUNC
     jz .openCheckAccess
@@ -1207,6 +1376,22 @@ syscallDispatch:
     js .openIoPop
     mov [rcx + r8 + PROC_FDS], eax
     mov dword [rcx + r8 + PROC_FDS + 4], 0
+    mov r9d, FD_FL_READ
+    mov r10d, r14d
+    and r10d, O_ACCMODE
+    cmp r10d, O_WRONLY
+    jne .fdNotWrite
+    mov r9d, FD_FL_WRITE
+.fdNotWrite:
+    cmp r10d, O_RDWR
+    jne .fdNotRw
+    mov r9d, FD_FL_READ | FD_FL_WRITE
+.fdNotRw:
+    test r14d, O_APPEND
+    jz .fdNoAppend
+    or r9d, FD_FL_APPEND
+.fdNoAppend:
+    mov [rcx + PROC_FDFLAGS + rdx], r9b
     mov eax, edx
     add rsp, 128
     jmp .ret
@@ -1265,6 +1450,7 @@ syscallDispatch:
     mov edi, [r15 + r8 + PROC_FDS]
     test edi, edi
     jz .closeBad
+    mov byte [r15 + PROC_FDFLAGS + rdx], 0
     test edi, FD_SPECIAL
     jz .closeClear
     test edi, FD_PIPE
@@ -1316,6 +1502,8 @@ syscallDispatch:
     lea r15, [rcx + r8 + PROC_FDS]
     mov edi, [r15]
     test edi, edi
+    jz .readBadFd
+    test byte [rcx + PROC_FDFLAGS + rbx], FD_FL_READ
     jz .readBadFd
     test edi, FD_SPECIAL
     jz .readVfsFd
@@ -1449,6 +1637,8 @@ syscallDispatch:
     mov edi, [r15]
     test edi, edi
     jz .writeFdBadFd
+    test byte [rcx + PROC_FDFLAGS + rbx], FD_FL_WRITE
+    jz .writeFdBadFd
     test edi, FD_SPECIAL
     jz .writeFdVfsFd
     test edi, FD_PIPE
@@ -1517,10 +1707,20 @@ syscallDispatch:
     mov rax, -EFAULT
     jmp .ret
 .writeFdVfsFd:
+    movzx ebx, byte [rcx + PROC_FDFLAGS + rbx]
     call vfsCheckFd
     test eax, eax
     js .writeFdBadFd
+    mov edx, ebx
     mov ebx, eax
+    test edx, FD_FL_APPEND
+    jz .writeFdNoAppend
+    mov edi, ebx
+    call vfsSize
+    test eax, eax
+    js .writeFdBadFd
+    mov [r15 + 4], eax
+.writeFdNoAppend:
     sub rsp, SYS_IO_BUF
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
