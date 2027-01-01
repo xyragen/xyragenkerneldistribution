@@ -125,8 +125,12 @@ vfsParentOk:
     push r13
     mov r12, rdi
     mov r13d, esi
+    test r13d, r13d
+    jz .bad
+    cmp byte [r12], '/'
+    je .bad
     cmp r13d, 1
-    jbe .root
+    je .root
     mov ecx, r13d
     dec ecx
 .scan:
@@ -198,6 +202,11 @@ vfsCreateNode:
     inc r15d
     jmp .loop
 .found:
+    lea rdi, [rbx + NODE_DATA]
+    xor eax, eax
+    mov ecx, RAMFS_FILE_MAX / 8
+    cld
+    rep stosq
     xor ecx, ecx
 .copy:
     cmp ecx, r13d
@@ -458,6 +467,8 @@ vfsReaddir:
     mov r14d, edx
     mov r15, rcx
     mov rbx, r8
+    test r13d, r13d
+    jz .rootDir
     call vfsFind
     cmp eax, -1
     je .fail
@@ -525,6 +536,47 @@ vfsReaddir:
     inc rcx
     jmp .copyName
 .copied:
+    mov rax, r9
+    jmp .out
+.rootDir:
+    lea rbp, [rel vfsNodes]
+    xor r10d, r10d
+    xor r11d, r11d
+.rootLoop:
+    cmp r11d, RAMFS_MAX_FILES
+    jae .end
+    cmp dword [rbp + NODE_USED], 0
+    je .rootNext
+    xor ecx, ecx
+.rootScan:
+    cmp ecx, [rbp + NODE_NAMELEN]
+    jae .rootDirect
+    cmp byte [rbp + rcx], '/'
+    je .rootNext
+    inc ecx
+    jmp .rootScan
+.rootDirect:
+    cmp r10d, r14d
+    je .rootFound
+    inc r10d
+.rootNext:
+    add rbp, NODE_STRIDE
+    inc r11d
+    jmp .rootLoop
+.rootFound:
+    mov eax, [rbp + NODE_NAMELEN]
+    cmp rax, rbx
+    ja .fail
+    mov r9, rax
+    xor ecx, ecx
+.rootCopy:
+    cmp rcx, r9
+    jae .rootCopied
+    mov al, [rbp + rcx]
+    mov [r15 + rcx], al
+    inc rcx
+    jmp .rootCopy
+.rootCopied:
     mov rax, r9
     jmp .out
 .end:

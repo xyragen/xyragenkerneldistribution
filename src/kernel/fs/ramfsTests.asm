@@ -32,10 +32,13 @@ reasonRamfs: db "ramfs create, lookup, write, read, truncate or limit failed", 0
 fileName: db "alpha"
 fileData: db "hello"
 fileRead: db "hello"
+betaName: db "beta"
+holeData: db "xyz"
 
 section .bss
 alignb 16
 readBuf: resb 16
+holeBuf: resb 128
 fillName: resb 8
 alignb 4
 fillCounter: resd 1
@@ -125,6 +128,68 @@ runFsTests:
     call vfsSize
     test eax, eax
     jnz .fail
+    ; Stale data from a removed node must not leak through a write gap.
+    mov edi, r12d
+    xor esi, esi
+    lea rdx, [rel fileData]
+    mov ecx, 5
+    call vfsWrite
+    cmp eax, 5
+    jne .fail
+    lea rdi, [rel fileName]
+    mov esi, 5
+    call vfsUnlink
+    test eax, eax
+    jnz .fail
+    lea rdi, [rel betaName]
+    mov esi, 4
+    call vfsCreate
+    test eax, eax
+    js .fail
+    mov r12d, eax
+    mov edi, r12d
+    mov esi, 100
+    lea rdx, [rel holeData]
+    mov ecx, 3
+    call vfsWrite
+    cmp eax, 3
+    jne .fail
+    mov edi, r12d
+    call vfsSize
+    cmp eax, 103
+    jne .fail
+    lea rdi, [rel holeBuf]
+    mov ecx, 16
+    xor eax, eax
+    rep stosq
+    mov edi, r12d
+    xor esi, esi
+    lea rdx, [rel holeBuf]
+    mov ecx, 100
+    call vfsRead
+    cmp eax, 100
+    jne .fail
+    lea rsi, [rel holeBuf]
+    xor ecx, ecx
+.holeLoop:
+    cmp ecx, 100
+    jae .holeDone
+    cmp byte [rsi + rcx], 0
+    jne .fail
+    inc ecx
+    jmp .holeLoop
+.holeDone:
+    mov edi, r12d
+    mov esi, 100
+    lea rdx, [rel holeBuf]
+    mov ecx, 3
+    call vfsRead
+    cmp eax, 3
+    jne .fail
+    cmp byte [rel holeBuf], 'x'
+    jne .fail
+    cmp byte [rel holeBuf + 2], 'z'
+    jne .fail
     ; Fill the remaining 15 slots, then the 17th create fails.
     mov dword [rel fillCounter], 0
 .fillLoop:
@@ -171,6 +236,7 @@ nameSub: db "d2/sub"
 nameNested: db "d1/f"
 nameMissing: db "nodir/f"
 nameTrail: db "d4/"
+nameAbs: db "/abs"
 dirData: db "abc"
 
 section .text
@@ -197,6 +263,23 @@ runFsDirTests:
     lea rdi, [rel nameTrail]
     mov esi, 3
     call vfsMkdir
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameAbs]
+    mov esi, 4
+    call vfsMkdir
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameAbs]
+    mov esi, 4
+    call vfsCreate
+    cmp eax, -1
+    jne .fail
+    lea rdi, [rel nameD1]
+    mov esi, 2
+    lea rdx, [rel nameAbs]
+    mov ecx, 4
+    call vfsRename
     cmp eax, -1
     jne .fail
     lea rdi, [rel nameD1]
@@ -365,6 +448,35 @@ runFsListTests:
     call vfsCreate
     test eax, eax
     js .fail
+    ; Root listing returns only top level children.
+    xor edi, edi
+    xor esi, esi
+    xor edx, edx
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    cmp rax, 2
+    jne .fail
+    cmp byte [rel listOut], 'l'
+    jne .fail
+    cmp byte [rel listOut + 1], 'd'
+    jne .fail
+    xor edi, edi
+    xor esi, esi
+    mov edx, 1
+    lea rcx, [rel listOut]
+    mov r8d, 8
+    call vfsReaddir
+    test rax, rax
+    jnz .fail
+    xor edi, edi
+    xor esi, esi
+    xor edx, edx
+    lea rcx, [rel listOut]
+    mov r8d, 1
+    call vfsReaddir
+    cmp rax, -1
+    jne .fail
     lea rdi, [rel lNameDir]
     mov esi, 2
     xor edx, edx

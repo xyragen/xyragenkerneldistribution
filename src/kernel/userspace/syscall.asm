@@ -886,8 +886,6 @@ syscallDispatch:
     call userCheckBuffer
     test eax, eax
     jz .rdBad
-    test r13, r13
-    jz .rdBad
     mov rbp, [r12 + REGS_R8]
     test rbp, rbp
     jz .rdBad
