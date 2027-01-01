@@ -8,6 +8,7 @@
 
 %include "interrupts.inc"
 %include "userspace.inc"
+%include "errno.inc"
 %include "privacy.inc"
 %include "scheduler.inc"
 %include "vfs.inc"
@@ -157,18 +158,20 @@ syscallDispatch:
     je .stat
     cmp rax, SYS_SEEK
     je .seek
-    mov rax, -1
+    mov rax, -ENOSYS
     jmp .ret
 
 .write:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
+    cmp r13, USER_WRITE_MAX
+    ja .writeInval
     mov rdi, rbx
     mov rsi, r13
     mov edx, USER_WRITE_MAX
     call userCheckBuffer
     test eax, eax
-    jz .writeBad
+    jz .writeFaultNoStack
     sub rsp, 256
     xor r14d, r14d
 .writeLoop:
@@ -207,8 +210,11 @@ syscallDispatch:
     jmp .ret
 .writeFault:
     add rsp, 256
-.writeBad:
-    mov rax, -1
+.writeFaultNoStack:
+    mov rax, -EFAULT
+    jmp .ret
+.writeInval:
+    mov rax, -EINVAL
     jmp .ret
 
 .exit:
@@ -272,27 +278,37 @@ syscallDispatch:
     mov rax, 0x123456789ABCDEF0
     jmp .ret
 .denied:
-    mov rax, -1
+    mov rax, -EPERM
     jmp .ret
 
 .pipe:
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .pipeBad
+    jz .pipeSrch
     call pipeCreate
+    test rax, rax
+    js .pipeFull
+    jmp .ret
+.pipeFull:
+    mov rax, -ENFILE
+    jmp .ret
+.pipeSrch:
+    mov rax, -ESRCH
     jmp .ret
 
 .pipeWrite:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
+    cmp r14, USER_PIPE_MAX
+    ja .pipeInval
     mov rdi, r13
     mov rsi, r14
     mov edx, USER_PIPE_MAX
     call userCheckBuffer
     test eax, eax
-    jz .pipeBad
+    jz .pipeFaultNoStack
     sub rsp, 512
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -308,23 +324,35 @@ syscallDispatch:
     mov rsi, rsp
     mov rdx, r14
     call pipeWrite
+    test rax, rax
+    js .pipeBadId
     add rsp, 512
+    jmp .ret
+.pipeBadId:
+    add rsp, 512
+    mov rax, -EBADF
     jmp .ret
 .pipeFault:
     add rsp, 512
-    mov rax, -1
+.pipeFaultNoStack:
+    mov rax, -EFAULT
+    jmp .ret
+.pipeInval:
+    mov rax, -EINVAL
     jmp .ret
 
 .pipeRead:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
+    cmp r14, USER_PIPE_MAX
+    ja .pipeInval
     mov rdi, r13
     mov rsi, r14
     mov edx, USER_PIPE_MAX
     call userCheckBuffer
     test eax, eax
-    jz .pipeBad
+    jz .pipeFaultNoStack
     sub rsp, 512
     mov rax, [rel currentThread]
     mov ecx, [rax + THREAD_PROC]
@@ -333,7 +361,7 @@ syscallDispatch:
     mov rdx, r14
     call pipeReadBlocking
     test rax, rax
-    js .pipeFault
+    js .pipeBadId
     mov r15, rax
     test rax, rax
     jz .pipeReadDone
@@ -350,32 +378,33 @@ syscallDispatch:
     add rsp, 512
     jmp .ret
 
-.pipeBad:
-    mov rax, -1
-    jmp .ret
-
 .pipeClose:
     mov rax, [rel currentThread]
     mov esi, [rax + THREAD_PROC]
     mov edi, [r12 + REGS_RDI]
     call pipeClose
+    test rax, rax
+    js .pipeCloseBad
+    jmp .ret
+.pipeCloseBad:
+    mov rax, -EBADF
     jmp .ret
 
 .fork:
     mov rax, [rel currentThread]
     mov r15d, [rax + THREAD_PROC]
     test r15d, r15d
-    jz .forkBad
+    jz .forkAgain
     mov rdi, [rax + THREAD_CR3]
     movzx esi, byte [rel pagingLevel]
     call userSpaceClone
     test rax, rax
-    jz .forkBad
+    jz .forkEnomem
     mov r13, rax
     mov edi, 192
     call kmalloc
     test rax, rax
-    jz .forkFreeRoot
+    jz .forkEnomemRoot
     mov r14, rax
     mov rdi, r14
     mov rsi, r12
@@ -431,48 +460,59 @@ syscallDispatch:
     call procRemove
     mov rdi, r14
     call kfree
-.forkFreeRoot:
+.forkAgainCleanup:
     mov rdi, r13
     movzx esi, byte [rel pagingLevel]
     call userSpaceDestroy
-.forkBad:
-    mov rax, -1
+.forkAgain:
+    mov rax, -EAGAIN
     jmp .ret
 .forkFreeFrame:
     mov rdi, r14
     call kfree
-    jmp .forkFreeRoot
+    jmp .forkAgainCleanup
+.forkEnomemRoot:
+    mov rdi, r13
+    movzx esi, byte [rel pagingLevel]
+    call userSpaceDestroy
+.forkEnomem:
+    mov rax, -ENOMEM
+    jmp .ret
 
 .wait:
     mov rax, [rel currentThread]
     mov esi, [rax + THREAD_PROC]
     test esi, esi
-    jz .waitBad
+    jz .waitNoChild
     mov rdi, [r12 + REGS_RDI]
     call procWait
+    cmp eax, -1
+    je .waitNoChild
     movsxd rax, eax
     jmp .ret
-.waitBad:
-    mov rax, -1
+.waitNoChild:
+    mov rax, -ECHILD
     jmp .ret
 
 .open:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
+    cmp r13, RAMFS_NAME_MAX
+    ja .openNametoolong
     mov rdi, rbx
     mov rsi, r13
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .openBad
+    jz .openFault
     test r13, r13
-    jz .openBad
+    jz .openInval
     mov rax, r14
     shr rax, 32
-    jnz .openBad
+    jnz .openInval
     test r14d, ~O_FLAG_MASK
-    jnz .openBad
+    jnz .openInval
     sub rsp, 64
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -481,25 +521,26 @@ syscallDispatch:
     mov rdx, r13
     call userCopyFromUser
     test eax, eax
-    jnz .openBadPop
+    jnz .openFaultPop
     mov rdi, rsp
     mov rsi, r13
     call vfsFind
     test eax, eax
     jns .openFound
     test r14, O_CREATE
-    jz .openBadPop
+    jz .openNoentPop
     mov rdi, rsp
     mov rsi, r13
     call vfsCreate
     test eax, eax
-    js .openBadPop
+    js .openNoentPop
 .openFound:
     mov ebx, eax
     mov edi, ebx
     call vfsType
     test eax, eax
-    jnz .openBadPop
+    js .openIoPop
+    jnz .openIsdirPop
     test r14, O_TRUNC
     jz .openNoTrunc
     mov edi, ebx
@@ -508,15 +549,15 @@ syscallDispatch:
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .openBadPop
+    jz .openSrchPop
     call procGet
     test rax, rax
-    jz .openBadPop
+    jz .openSrchPop
     mov rcx, rax
     xor edx, edx
 .fdScan:
     cmp edx, PROC_FD_COUNT
-    jae .openBadPop
+    jae .openMfilePop
     mov r8d, edx
     imul r8, r8, PROC_FD_SIZE
     cmp dword [rcx + r8 + PROC_FDS], 0
@@ -533,16 +574,41 @@ syscallDispatch:
     pop r8
     pop rcx
     test eax, eax
-    js .openBadPop
+    js .openIoPop
     mov [rcx + r8 + PROC_FDS], eax
     mov dword [rcx + r8 + PROC_FDS + 4], 0
     mov eax, edx
     add rsp, 64
     jmp .ret
-.openBadPop:
+.openFaultPop:
+    mov rax, -EFAULT
+    jmp .openPopRet
+.openNoentPop:
+    mov rax, -ENOENT
+    jmp .openPopRet
+.openIsdirPop:
+    mov rax, -EISDIR
+    jmp .openPopRet
+.openIoPop:
+    mov rax, -EIO
+    jmp .openPopRet
+.openSrchPop:
+    mov rax, -ESRCH
+    jmp .openPopRet
+.openMfilePop:
+    mov rax, -EMFILE
+    jmp .openPopRet
+.openPopRet:
     add rsp, 64
-.openBad:
-    mov rax, -1
+    jmp .ret
+.openNametoolong:
+    mov rax, -ENAMETOOLONG
+    jmp .ret
+.openInval:
+    mov rax, -EINVAL
+    jmp .ret
+.openFault:
+    mov rax, -EFAULT
     jmp .ret
 
 .close:
@@ -565,42 +631,44 @@ syscallDispatch:
     xor eax, eax
     jmp .ret
 .closeBad:
-    mov rax, -1
+    mov rax, -EBADF
     jmp .ret
 
 .read:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
+    cmp r14, SYS_IO_MAX
+    ja .readInval
     mov rdi, r13
     mov rsi, r14
     mov edx, SYS_IO_MAX
     call userCheckBuffer
     test eax, eax
-    jz .readBad
+    jz .readFault
     cmp r14, SYS_IO_BUF
     jbe .readLenOk
     mov r14d, SYS_IO_BUF
 .readLenOk:
     cmp ebx, PROC_FD_COUNT
-    jae .readBad
+    jae .readBadFd
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .readBad
+    jz .readSrch
     call procGet
     test rax, rax
-    jz .readBad
+    jz .readSrch
     mov rcx, rax
     mov r8d, ebx
     imul r8, r8, PROC_FD_SIZE
     lea r15, [rcx + r8 + PROC_FDS]
     mov edi, [r15]
     test edi, edi
-    jz .readBad
+    jz .readBadFd
     call vfsCheckFd
     test eax, eax
-    js .readBad
+    js .readBadFd
     mov ebx, eax
     sub rsp, SYS_IO_BUF
     mov edi, ebx
@@ -609,7 +677,7 @@ syscallDispatch:
     mov ecx, r14d
     call vfsRead
     test eax, eax
-    js .readBadPop
+    js .readIoPop
     test eax, eax
     jz .readZero
     mov r14d, eax
@@ -621,7 +689,7 @@ syscallDispatch:
     mov rdx, r14
     call userCopyToUser
     test eax, eax
-    jnz .readBadPop
+    jnz .readFaultPop
     mov eax, r14d
     add rsp, SYS_IO_BUF
     jmp .ret
@@ -629,45 +697,63 @@ syscallDispatch:
     xor eax, eax
     add rsp, SYS_IO_BUF
     jmp .ret
-.readBadPop:
+.readIoPop:
+    mov rax, -EIO
+    jmp .readPopRet
+.readFaultPop:
+    mov rax, -EFAULT
+    jmp .readPopRet
+.readPopRet:
     add rsp, SYS_IO_BUF
-.readBad:
-    mov rax, -1
+    jmp .ret
+.readBadFd:
+    mov rax, -EBADF
+    jmp .ret
+.readSrch:
+    mov rax, -ESRCH
+    jmp .ret
+.readFault:
+    mov rax, -EFAULT
+    jmp .ret
+.readInval:
+    mov rax, -EINVAL
     jmp .ret
 
 .writeFd:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
+    cmp r14, SYS_IO_MAX
+    ja .writeFdInval
     mov rdi, r13
     mov rsi, r14
     mov edx, SYS_IO_MAX
     call userCheckBuffer
     test eax, eax
-    jz .writeFdBad
+    jz .writeFdFault
     cmp r14, SYS_IO_BUF
     jbe .writeFdLenOk
     mov r14d, SYS_IO_BUF
 .writeFdLenOk:
     cmp ebx, PROC_FD_COUNT
-    jae .writeFdBad
+    jae .writeFdBadFd
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .writeFdBad
+    jz .writeFdSrch
     call procGet
     test rax, rax
-    jz .writeFdBad
+    jz .writeFdSrch
     mov rcx, rax
     mov r8d, ebx
     imul r8, r8, PROC_FD_SIZE
     lea r15, [rcx + r8 + PROC_FDS]
     mov edi, [r15]
     test edi, edi
-    jz .writeFdBad
+    jz .writeFdBadFd
     call vfsCheckFd
     test eax, eax
-    js .writeFdBad
+    js .writeFdBadFd
     mov ebx, eax
     sub rsp, SYS_IO_BUF
     mov rax, [rel currentThread]
@@ -677,38 +763,56 @@ syscallDispatch:
     mov rdx, r14
     call userCopyFromUser
     test eax, eax
-    jnz .writeFdBadPop
+    jnz .writeFdFaultPop
     mov edi, ebx
     mov esi, [r15 + 4]
     mov rdx, rsp
     mov ecx, r14d
     call vfsWrite
     test eax, eax
-    js .writeFdBadPop
+    js .writeFdIoPop
     add [r15 + 4], eax
     add rsp, SYS_IO_BUF
     jmp .ret
-.writeFdBadPop:
+.writeFdIoPop:
+    mov rax, -EIO
+    jmp .writeFdPopRet
+.writeFdFaultPop:
+    mov rax, -EFAULT
+    jmp .writeFdPopRet
+.writeFdPopRet:
     add rsp, SYS_IO_BUF
-.writeFdBad:
-    mov rax, -1
+    jmp .ret
+.writeFdBadFd:
+    mov rax, -EBADF
+    jmp .ret
+.writeFdSrch:
+    mov rax, -ESRCH
+    jmp .ret
+.writeFdFault:
+    mov rax, -EFAULT
+    jmp .ret
+.writeFdInval:
+    mov rax, -EINVAL
     jmp .ret
 
 ; exec(rdi = path pointer, rsi = path length): loads the ramfs ELF file into
 ; a fresh address space and replaces the current process image. The new
-; space is installed before the old one is freed. Returns -1 on failure and
-; leaves the caller address space unchanged.
+; space is installed before the old one is freed. Errors use POSIX negative
+; error numbers and leave the caller address space unchanged.
 .exec:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
+    cmp r13, RAMFS_NAME_MAX
+    ja .execNametoolong
     mov rdi, rbx
     mov rsi, r13
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .execBad
+    jz .execFault
     test r13, r13
-    jz .execBad
+    jz .execInval
     sub rsp, 160
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -717,24 +821,25 @@ syscallDispatch:
     mov rdx, r13
     call userCopyFromUser
     test eax, eax
-    jnz .execBadPop
+    jnz .execFaultPop
     mov rdi, rsp
     mov esi, r13d
     call vfsFind
     test eax, eax
-    js .execBadPop
+    js .execNoentPop
     mov [rsp + 120], rax
     mov edi, eax
     call vfsSize
     test eax, eax
-    jle .execBadPop
+    js .execNoexecPop
+    jz .execNoexecPop
     cmp eax, EXEC_MAX_IMAGE
-    ja .execBadPop
+    ja .execBigPop
     mov r13d, eax
     mov edi, eax
     call kmalloc
     test rax, rax
-    jz .execBadPop
+    jz .execEnomemPop
     mov [rsp + 64], rax
     mov edi, [rsp + 120]
     xor esi, esi
@@ -742,23 +847,23 @@ syscallDispatch:
     mov ecx, r13d
     call vfsRead
     cmp eax, r13d
-    jne .execBadFree
+    jne .execReadFail
     call userSpaceAlloc
     test rax, rax
-    jz .execBadFree
+    jz .execRootFail
     mov [rsp + 80], rax
     mov rdi, rax
     movzx esi, byte [rel pagingLevel]
     mov rdx, [rsp + 64]
     call userLoadElf
     test rax, rax
-    jz .execBadDestroy
+    jz .execElfFail
     mov [rsp + 72], rax
     mov rdi, [rsp + 80]
     movzx esi, byte [rel pagingLevel]
     call userStackMap
     test rax, rax
-    jz .execBadDestroy
+    jz .execStackFail
     mov [rsp + 88], rax
     mov rdi, [rsp + 64]
     call kfree
@@ -767,10 +872,10 @@ syscallDispatch:
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .execBadDestroy
+    jz .execSrchDestroy
     call procGet
     test rax, rax
-    jz .execBadDestroy
+    jz .execSrchDestroy
     mov [rsp + 112], rax
     mov ecx, [rax + PROC_OWNSROOT]
     mov [rsp + 128], ecx
@@ -824,6 +929,21 @@ syscallDispatch:
     add rsp, 160
     xor eax, eax
     jmp .ret
+.execSrchDestroy:
+    mov r15, -ESRCH
+    jmp .execBadDestroy
+.execStackFail:
+    mov r15, -ENOMEM
+    jmp .execBadDestroy
+.execElfFail:
+    mov r15, -ENOEXEC
+    jmp .execBadDestroy
+.execRootFail:
+    mov r15, -ENOMEM
+    jmp .execBadFree
+.execReadFail:
+    mov r15, -EIO
+    jmp .execBadFree
 .execBadDestroy:
     mov rdi, [rsp + 80]
     movzx esi, byte [rel pagingLevel]
@@ -831,24 +951,51 @@ syscallDispatch:
 .execBadFree:
     mov rdi, [rsp + 64]
     call kfree
-.execBadPop:
+    mov rax, r15
     add rsp, 160
-.execBad:
-    mov rax, -1
+    jmp .ret
+.execNoentPop:
+    mov rax, -ENOENT
+    jmp .execPopRet
+.execNoexecPop:
+    mov rax, -ENOEXEC
+    jmp .execPopRet
+.execBigPop:
+    mov rax, -E2BIG
+    jmp .execPopRet
+.execEnomemPop:
+    mov rax, -ENOMEM
+    jmp .execPopRet
+.execFaultPop:
+    mov rax, -EFAULT
+    jmp .execPopRet
+.execPopRet:
+    add rsp, 160
+    jmp .ret
+.execNametoolong:
+    mov rax, -ENAMETOOLONG
+    jmp .ret
+.execInval:
+    mov rax, -EINVAL
+    jmp .ret
+.execFault:
+    mov rax, -EFAULT
     jmp .ret
 
 ; mkdir(rdi = path pointer, rsi = path length): creates a directory node.
 .mkdir:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
+    cmp r13, RAMFS_NAME_MAX
+    ja .mkdirNametoolong
     mov rdi, rbx
     mov rsi, r13
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .mkdirBad
+    jz .mkdirFault
     test r13, r13
-    jz .mkdirBad
+    jz .mkdirInval
     sub rsp, 64
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -857,19 +1004,38 @@ syscallDispatch:
     mov rdx, r13
     call userCopyFromUser
     test eax, eax
-    jnz .mkdirBadPop
+    jnz .mkdirFaultPop
     mov rdi, rsp
     mov esi, r13d
     call vfsMkdir
     test eax, eax
-    js .mkdirBadPop
+    jns .mkdirOk
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsFind
+    test eax, eax
+    jns .mkdirExistsPop
+    mov rax, -ENOENT
+    jmp .mkdirPopRet
+.mkdirExistsPop:
+    mov rax, -EEXIST
+    jmp .mkdirPopRet
+.mkdirOk:
     xor eax, eax
+.mkdirPopRet:
     add rsp, 64
     jmp .ret
-.mkdirBadPop:
-    add rsp, 64
-.mkdirBad:
-    mov rax, -1
+.mkdirFaultPop:
+    mov rax, -EFAULT
+    jmp .mkdirPopRet
+.mkdirNametoolong:
+    mov rax, -ENAMETOOLONG
+    jmp .ret
+.mkdirFault:
+    mov rax, -EFAULT
+    jmp .ret
+.mkdirInval:
+    mov rax, -EINVAL
     jmp .ret
 
 ; unlink(rdi = path pointer, rsi = path length): removes a file or an empty
@@ -877,14 +1043,16 @@ syscallDispatch:
 .unlink:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
+    cmp r13, RAMFS_NAME_MAX
+    ja .unlinkNametoolong
     mov rdi, rbx
     mov rsi, r13
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .unlinkBad
+    jz .unlinkFault
     test r13, r13
-    jz .unlinkBad
+    jz .unlinkInval
     sub rsp, 64
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -893,27 +1061,57 @@ syscallDispatch:
     mov rdx, r13
     call userCopyFromUser
     test eax, eax
-    jnz .unlinkBadPop
+    jnz .unlinkFaultPop
     mov rdi, rsp
     mov esi, r13d
     call vfsUnlink
-    movsxd rax, eax
+    test eax, eax
+    jns .unlinkOk
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsFind
+    test eax, eax
+    js .unlinkNoentPop
+    mov edi, eax
+    call vfsType
+    cmp eax, 1
+    je .unlinkNotEmptyPop
+    mov rax, -EIO
+    jmp .unlinkPopRet
+.unlinkNotEmptyPop:
+    mov rax, -ENOTEMPTY
+    jmp .unlinkPopRet
+.unlinkNoentPop:
+    mov rax, -ENOENT
+    jmp .unlinkPopRet
+.unlinkOk:
+    xor eax, eax
+.unlinkPopRet:
     add rsp, 64
     jmp .ret
-.unlinkBadPop:
-    add rsp, 64
-.unlinkBad:
-    mov rax, -1
+.unlinkFaultPop:
+    mov rax, -EFAULT
+    jmp .unlinkPopRet
+.unlinkNametoolong:
+    mov rax, -ENAMETOOLONG
+    jmp .ret
+.unlinkFault:
+    mov rax, -EFAULT
+    jmp .ret
+.unlinkInval:
+    mov rax, -EINVAL
     jmp .ret
 
 ; readdir(rdi = path pointer, rsi = path length, rdx = index,
 ; rcx = user buffer, r8 = capacity): returns the child name length, 0 at
-; the end of the directory or -1 on error.
+; the end of the directory or a negative error number.
 .readdir:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
     mov r15, [r12 + REGS_RCX]
+    cmp r13, RAMFS_NAME_MAX
+    ja .rdNametoolong
     test r13, r13
     jz .rdPathOk
     mov rdi, rbx
@@ -921,11 +1119,11 @@ syscallDispatch:
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .rdBad
+    jz .rdFault
 .rdPathOk:
     mov rbp, [r12 + REGS_R8]
     test rbp, rbp
-    jz .rdBad
+    jz .rdInval
     mov rax, RAMFS_NAME_MAX
     cmp rbp, rax
     jbe .rdCapOk
@@ -936,7 +1134,7 @@ syscallDispatch:
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .rdBad
+    jz .rdFault
     sub rsp, 128
     test r13, r13
     jz .rdNoPath
@@ -947,7 +1145,7 @@ syscallDispatch:
     mov rdx, r13
     call userCopyFromUser
     test eax, eax
-    jnz .rdBadPop
+    jnz .rdFaultPop
 .rdNoPath:
     mov rdi, rsp
     mov esi, r13d
@@ -956,7 +1154,25 @@ syscallDispatch:
     mov r8, rbp
     call vfsReaddir
     test rax, rax
-    js .rdBadPop
+    jns .rdHave
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsFind
+    test eax, eax
+    js .rdNoentPop
+    mov edi, eax
+    call vfsType
+    cmp eax, 1
+    jne .rdNotdirPop
+    mov rax, -EIO
+    jmp .rdPopRet
+.rdNotdirPop:
+    mov rax, -ENOTDIR
+    jmp .rdPopRet
+.rdNoentPop:
+    mov rax, -ENOENT
+    jmp .rdPopRet
+.rdHave:
     test rax, rax
     jz .rdDone
     mov r14, rax
@@ -967,7 +1183,7 @@ syscallDispatch:
     mov rdx, r14
     call userCopyToUser
     test eax, eax
-    jnz .rdBadPop
+    jnz .rdFaultPop
     mov rax, r14
     add rsp, 128
     jmp .ret
@@ -975,10 +1191,20 @@ syscallDispatch:
     xor eax, eax
     add rsp, 128
     jmp .ret
-.rdBadPop:
+.rdFaultPop:
+    mov rax, -EFAULT
+    jmp .rdPopRet
+.rdPopRet:
     add rsp, 128
-.rdBad:
-    mov rax, -1
+    jmp .ret
+.rdNametoolong:
+    mov rax, -ENAMETOOLONG
+    jmp .ret
+.rdFault:
+    mov rax, -EFAULT
+    jmp .ret
+.rdInval:
+    mov rax, -EINVAL
     jmp .ret
 
 ; rename(rdi = old path pointer, rsi = old length, rdx = new path pointer,
@@ -988,22 +1214,26 @@ syscallDispatch:
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
     mov r15, [r12 + REGS_RCX]
+    cmp r13, RAMFS_NAME_MAX
+    ja .renNametoolong
+    cmp r15, RAMFS_NAME_MAX
+    ja .renNametoolong
     mov rdi, rbx
     mov rsi, r13
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .renBad
+    jz .renFault
     test r13, r13
-    jz .renBad
+    jz .renInval
     mov rdi, r14
     mov rsi, r15
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .renBad
+    jz .renFault
     test r15, r15
-    jz .renBad
+    jz .renInval
     sub rsp, 128
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -1012,7 +1242,7 @@ syscallDispatch:
     mov rdx, r13
     call userCopyFromUser
     test eax, eax
-    jnz .renBadPop
+    jnz .renFaultPop
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     lea rdi, [rsp + 64]
@@ -1020,49 +1250,81 @@ syscallDispatch:
     mov rdx, r15
     call userCopyFromUser
     test eax, eax
-    jnz .renBadPop
+    jnz .renFaultPop
     mov rdi, rsp
     mov esi, r13d
     lea rdx, [rsp + 64]
     mov ecx, r15d
     call vfsRename
-    movsxd rax, eax
+    test eax, eax
+    jns .renOk
+    mov rdi, rsp
+    mov esi, r13d
+    call vfsFind
+    test eax, eax
+    js .renNoentPop
+    lea rdi, [rsp + 64]
+    mov esi, r15d
+    call vfsFind
+    test eax, eax
+    jns .renExistPop
+    mov rax, -EIO
+    jmp .renPopRet
+.renExistPop:
+    mov rax, -EEXIST
+    jmp .renPopRet
+.renNoentPop:
+    mov rax, -ENOENT
+    jmp .renPopRet
+.renOk:
+    xor eax, eax
+.renPopRet:
     add rsp, 128
     jmp .ret
-.renBadPop:
-    add rsp, 128
-.renBad:
-    mov rax, -1
+.renFaultPop:
+    mov rax, -EFAULT
+    jmp .renPopRet
+.renNametoolong:
+    mov rax, -ENAMETOOLONG
+    jmp .ret
+.renFault:
+    mov rax, -EFAULT
+    jmp .ret
+.renInval:
+    mov rax, -EINVAL
     jmp .ret
 
 ; brk(rdi = requested break, or 0 to query): sets the process heap break.
-; Returns the new break or the current one, and -1 for a value outside the
-; heap range. Pages are mapped on demand by the page fault handler.
+; Returns the new break or the current one, and -ENOMEM for a value outside
+; the heap range. Pages are mapped on demand by the page fault handler.
 .brk:
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .brkBad
+    jz .brkSrch
     call procGet
     test rax, rax
-    jz .brkBad
+    jz .brkSrch
     mov rcx, [rax + PROC_BREAK]
     mov rdx, [r12 + REGS_RDI]
     test rdx, rdx
     jz .brkReport
     mov r8, USER_HEAP_BASE
     cmp rdx, r8
-    jb .brkBad
+    jb .brkRange
     mov r8, USER_HEAP_MAX
     cmp rdx, r8
-    ja .brkBad
+    ja .brkRange
     mov [rax + PROC_BREAK], rdx
     mov rcx, rdx
 .brkReport:
     mov rax, rcx
     jmp .ret
-.brkBad:
-    mov rax, -1
+.brkRange:
+    mov rax, -ENOMEM
+    jmp .ret
+.brkSrch:
+    mov rax, -ESRCH
     jmp .ret
 
 ; caps(rdi = keep mask): drops every capability not in the mask and
@@ -1076,29 +1338,32 @@ syscallDispatch:
     call procDropCaps
     jmp .ret
 .capsBad:
-    mov rax, -1
+    mov rax, -EPERM
     jmp .ret
 
 ; stat(rdi = path pointer, rsi = path length, rdx = user buffer): fills a
-; 16 byte record with the node type and size and returns 0 or -1.
+; 16 byte record with the node type and size and returns 0 or a negative
+; error number.
 .stat:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     mov r14, [r12 + REGS_RDX]
+    cmp r13, RAMFS_NAME_MAX
+    ja .statNametoolong
     mov rdi, rbx
     mov rsi, r13
     mov edx, RAMFS_NAME_MAX
     call userCheckBuffer
     test eax, eax
-    jz .statBad
+    jz .statFault
     test r13, r13
-    jz .statBad
+    jz .statInval
     mov rdi, r14
     mov esi, 16
     mov edx, 16
     call userCheckBuffer
     test eax, eax
-    jz .statBad
+    jz .statFault
     sub rsp, 80
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -1107,7 +1372,7 @@ syscallDispatch:
     mov rdx, r13
     call userCopyFromUser
     test eax, eax
-    jnz .statBadPop
+    jnz .statFaultPop
     mov qword [rsp + 64], 0
     mov qword [rsp + 72], 0
     mov rdi, rsp
@@ -1115,7 +1380,7 @@ syscallDispatch:
     lea rdx, [rsp + 64]
     call vfsStat
     test eax, eax
-    jnz .statBadPop
+    jnz .statNoentPop
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     mov rdi, r14
@@ -1123,50 +1388,68 @@ syscallDispatch:
     mov edx, 16
     call userCopyToUser
     test eax, eax
-    jnz .statBadPop
+    jnz .statFaultPop
     xor eax, eax
     add rsp, 80
     jmp .ret
-.statBadPop:
+.statFaultPop:
+    mov rax, -EFAULT
+    jmp .statPopRet
+.statNoentPop:
+    mov rax, -ENOENT
+.statPopRet:
     add rsp, 80
-.statBad:
-    mov rax, -1
+    jmp .ret
+.statNametoolong:
+    mov rax, -ENAMETOOLONG
+    jmp .ret
+.statFault:
+    mov rax, -EFAULT
+    jmp .ret
+.statInval:
+    mov rax, -EINVAL
     jmp .ret
 
 ; seek(rdi = fd, rsi = offset): sets the open file offset and returns it,
-; or -1 for a bad descriptor, a negative offset or an offset above 8192.
+; or a negative error number for a bad descriptor or offset.
 .seek:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
     cmp rbx, PROC_FD_COUNT
-    jae .seekBad
+    jae .seekBadFd
     test r13, r13
-    js .seekBad
+    js .seekInval
     cmp r13, RAMFS_FILE_MAX
-    ja .seekBad
+    ja .seekInval
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .seekBad
+    jz .seekSrch
     call procGet
     test rax, rax
-    jz .seekBad
+    jz .seekSrch
     mov r15, rax
     mov r8d, ebx
     imul r8, r8, PROC_FD_SIZE
     mov edi, [r15 + r8 + PROC_FDS]
     test edi, edi
-    jz .seekBad
+    jz .seekBadFd
     call vfsCheckFd
     test eax, eax
-    js .seekBad
+    js .seekBadFd
     mov r8d, ebx
     imul r8, r8, PROC_FD_SIZE
     mov [r15 + r8 + PROC_FDS + 4], r13d
     mov rax, r13
     jmp .ret
-.seekBad:
-    mov rax, -1
+.seekBadFd:
+    mov rax, -EBADF
+    jmp .ret
+.seekSrch:
+    mov rax, -ESRCH
+    jmp .ret
+.seekInval:
+    mov rax, -EINVAL
     jmp .ret
 
 ; setpgid(rdi = pid, rsi = group id): a process can only change its own
@@ -1175,17 +1458,18 @@ syscallDispatch:
     mov rax, [rel currentThread]
     mov edx, [rax + THREAD_PROC]
     test edx, edx
-    jz .pgBad
+    jz .pgSrch
     mov rdi, [r12 + REGS_RDI]
     test rdi, rdi
     jnz .setpgCheck
     mov edi, edx
 .setpgCheck:
     cmp edi, edx
-    jne .pgBad
+    jne .pgPerm
     mov esi, [r12 + REGS_RSI]
     call procSetPgid
-    movsxd rax, eax
+    test eax, eax
+    js .pgPerm
     jmp .ret
 
 ; getpgid(rdi = pid): returns the process group id of pid, or of the caller
@@ -1194,17 +1478,22 @@ syscallDispatch:
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
     test edi, edi
-    jz .pgBad
+    jz .pgSrch
     mov rsi, [r12 + REGS_RDI]
     test rsi, rsi
     jz .getpgOwn
     mov edi, esi
 .getpgOwn:
     call procGetPgid
+    test eax, eax
+    js .pgSrch
     movsxd rax, eax
     jmp .ret
-.pgBad:
-    mov rax, -1
+.pgSrch:
+    mov rax, -ESRCH
+    jmp .ret
+.pgPerm:
+    mov rax, -EPERM
     jmp .ret
 
 .time:
