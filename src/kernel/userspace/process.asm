@@ -13,6 +13,9 @@ global procCreate
 global procExit
 global procWait
 global procRemove
+global procGetCaps
+global procSetCaps
+global procDropCaps
 
 extern userSpaceDestroy
 extern userTestStatus
@@ -98,6 +101,7 @@ procCreate:
     mov [rbx + PROC_ROOT], r12
     mov [rbx + PROC_LEVEL], r13d
     mov [rbx + PROC_OWNSROOT], r15d
+    mov qword [rbx + PROC_CAPS], 0
     jmp .out
 .fail:
     mov eax, -1
@@ -174,4 +178,42 @@ procWait:
     pop r13
     pop r12
     pop rbx
+    ret
+
+; procGetCaps(rdi = pid) -> rax = capability mask, or 0 for a bad pid.
+procGetCaps:
+    call procGet
+    test rax, rax
+    jz .none
+    mov rax, [rax + PROC_CAPS]
+    ret
+.none:
+    xor eax, eax
+    ret
+
+; procSetCaps(rdi = pid, rsi = mask) -> eax = 0 ok, -1 bad pid.
+procSetCaps:
+    call procGet
+    test rax, rax
+    jz .bad
+    mov [rax + PROC_CAPS], rsi
+    xor eax, eax
+    ret
+.bad:
+    mov eax, -1
+    ret
+
+; procDropCaps(rdi = pid, rsi = keep mask) -> rax = new mask or -1.
+; Removes every capability bit that is not in the keep mask.
+procDropCaps:
+    call procGet
+    test rax, rax
+    jz .bad
+    mov rcx, [rax + PROC_CAPS]
+    and rcx, rsi
+    mov [rax + PROC_CAPS], rcx
+    mov rax, rcx
+    ret
+.bad:
+    mov rax, -1
     ret

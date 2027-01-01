@@ -35,6 +35,45 @@ start:
     cmp rax, -1
     jne .failHwid
 
+    ; Capabilities start empty, cannot be raised and are inherited by fork.
+    mov rdi, -1
+    mov eax, SYS_CAPS
+    int 0x80
+    test rax, rax
+    jnz .failCaps
+    mov rdi, 0x3F
+    mov eax, SYS_CAPS
+    int 0x80
+    test rax, rax
+    jnz .failCaps
+    mov eax, SYS_HWID
+    int 0x80
+    cmp rax, -1
+    jne .failCaps
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failCaps
+    jnz .capsParent
+    mov rdi, -1
+    mov eax, SYS_CAPS
+    int 0x80
+    test rax, rax
+    jnz .capsChildBad
+    mov edi, 30
+    mov eax, SYS_EXIT
+    int 0x80
+.capsChildBad:
+    mov edi, 31
+    mov eax, SYS_EXIT
+    int 0x80
+.capsParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 30
+    jne .failCaps
+
     mov eax, SYS_PIPE
     int 0x80
     test rax, rax
@@ -358,6 +397,9 @@ start:
     jmp .exit
 .failHwid:
     mov edi, 3
+    jmp .exit
+.failCaps:
+    mov edi, 15
     jmp .exit
 .failPipe:
     mov edi, 4

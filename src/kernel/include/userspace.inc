@@ -26,6 +26,7 @@
 %define SYS_EXEC                18
 %define SYS_MKDIR               19
 %define SYS_UNLINK              20
+%define SYS_CAPS                21
 
 %define USER_BASE               0x0000008000000000
 %define USER_STACK_OFFSET       0x10000
@@ -47,7 +48,8 @@
 %define PROC_FDS                32
 %define PROC_FD_COUNT           8
 %define PROC_FD_SIZE            8
-%define PROC_SIZE               96
+%define PROC_CAPS               96
+%define PROC_SIZE               104
 
 %define PROC_STATE_FREE         0
 %define PROC_STATE_ALIVE        1

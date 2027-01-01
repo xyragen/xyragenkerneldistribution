@@ -41,6 +41,7 @@ extern procExit
 extern procWait
 extern procRemove
 extern procGet
+extern procDropCaps
 extern vfsFind
 extern vfsCreate
 extern vfsMkdir
@@ -128,6 +129,8 @@ syscallDispatch:
     je .mkdir
     cmp rax, SYS_UNLINK
     je .unlink
+    cmp rax, SYS_CAPS
+    je .caps
     mov rax, -1
     jmp .ret
 
@@ -225,8 +228,18 @@ syscallDispatch:
 .hwid:
     mov rax, [rel currentThread]
     mov esi, [rax + THREAD_TID]
-    mov edi, PRIV_CLASS_HWID
+    mov edi, [rax + THREAD_PROC]
     xor edx, edx
+    test edi, edi
+    jz .hwidCheck
+    push rsi
+    call procGet
+    pop rsi
+    test rax, rax
+    jz .hwidCheck
+    mov edx, [rax + PROC_CAPS]
+.hwidCheck:
+    mov edi, PRIV_CLASS_HWID
     call privacyCheck
     test eax, eax
     jz .denied
@@ -345,6 +358,19 @@ syscallDispatch:
     mov r15d, eax
     mov [r14 + 176], rax
     mov [r14 + 184], r13
+    ; The child inherits the capabilities of the parent.
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    call procGet
+    test rax, rax
+    jz .forkNoCaps
+    mov rbx, [rax + PROC_CAPS]
+    mov edi, r15d
+    call procGet
+    test rax, rax
+    jz .forkNoCaps
+    mov [rax + PROC_CAPS], rbx
+.forkNoCaps:
     lea rdi, [rel strForkChild]
     lea rsi, [rel userForkEntry]
     mov rdx, r14
@@ -799,6 +825,20 @@ syscallDispatch:
 .unlinkBadPop:
     add rsp, 64
 .unlinkBad:
+    mov rax, -1
+    jmp .ret
+
+; caps(rdi = keep mask): drops every capability not in the mask and
+; returns the remaining mask. A mask of -1 just reports the current mask.
+.caps:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .capsBad
+    mov rsi, [r12 + REGS_RDI]
+    call procDropCaps
+    jmp .ret
+.capsBad:
     mov rax, -1
     jmp .ret
 

@@ -32,15 +32,17 @@ Remaining: SMP bringup and per CPU queues, load balancing, NUMA placement, perfo
 
 Done: Kconfig style configuration tool with defconfig, menuconfig, olddefconfig, depends on, select, ranges and generated NASM and make files; wired options for LA57, serial, VGA text, self tests, privacy, physical memory limit, timer rate and scheduler slices; privacy policy engine with six identifier classes, capability bits per class, allow and deny rules, default deny for non kernel subjects, a 32 entry audit ring and counters; self tests for the engine.
 
-Remaining: hardware access firewall, device binding rules, query hooks in the SMBIOS, ACPI, PCI, CPUID and MSR paths, and a per process capability model.
+Done: per process capability model, with a capability mask in each process entry, inheritance on fork, a caps system call that can only drop bits, and the hwid system call passing the calling process mask to the privacy engine.
+
+Remaining: hardware access firewall, device binding rules, and query hooks in the SMBIOS, ACPI, CPUID and MSR paths.
 
 ## Phase 7: userspace and system calls (core done)
 
 Done: user page tables for 4 and 5 level paging that share kernel mappings, per thread CR3 and TSS RSP0 switching in the scheduler, ring 3 entry through iretq, an int 0x80 system call gate at DPL 3, an ELF64 loader for PT_LOAD segments with page level read, write and NX rights, calls for write, exit, getpid, yield, sleep, hwid (goes through the privacy engine), getticks, pipe create, write, read and close, fork and wait, eight kernel pipes of 512 bytes each, blocking pipe reads, page by page user copy helpers that reject unmapped pages, user address space teardown, a process table with exit status and child root cleanup, address space cloning for fork, an ELF64 ring 3 demo program that exercises all of these, a timer preemption test on a long ring 3 loop, and self tests under BIOS, UEFI and 5 level paging.
 
-Done: ring 3 exception handling that kills the faulting process with status 128 + vector and keeps the kernel running, per process file descriptor table and file system calls, exec that loads an ELF file from the ramfs into a fresh address space and replaces the current process image while keeping the pid, and mkdir and unlink calls for directories.
+Done: ring 3 exception handling that kills the faulting process with status 128 + vector and keeps the kernel running, per process file descriptor table and file system calls, exec that loads an ELF file from the ramfs into a fresh address space and replaces the current process image while keeping the pid, mkdir and unlink calls for directories, and per process capabilities.
 
-Remaining: pipes per process, per process capabilities, demand paging and process groups.
+Remaining: pipes per process, demand paging and process groups.
 
 ## Phase 8: drivers, storage and filesystems (partly done)
 
