@@ -24,7 +24,9 @@
 
 %define PCI_DRV_NONE            0
 %define PCI_DRV_AHCI            1
+%define PCI_DRV_NVME            2
 
 %define PCI_CLASS_AHCI          0x010601
+%define PCI_CLASS_NVME          0x010802
 
 %endif
