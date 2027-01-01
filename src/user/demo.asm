@@ -136,6 +136,65 @@ start:
     test rax, rax
     jnz .failClose
 
+    ; A forked child cannot use a pipe that belongs to the parent.
+    mov eax, SYS_PIPE
+    int 0x80
+    test rax, rax
+    js .failPipeOwner
+    mov r15, rax
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failPipeOwner
+    jnz .pipeOwnerParent
+    mov rdi, r15
+    lea rsi, [rel msgPipe]
+    mov edx, msgPipeEnd - msgPipe
+    mov eax, SYS_PIPE_WRITE
+    int 0x80
+    cmp rax, -1
+    jne .pipeOwnerChildBad
+    mov rdi, r15
+    lea rsi, [rel pipeBuf]
+    mov edx, 32
+    mov eax, SYS_PIPE_READ
+    int 0x80
+    cmp rax, -1
+    jne .pipeOwnerChildBad
+    mov edi, 32
+    mov eax, SYS_EXIT
+    int 0x80
+.pipeOwnerChildBad:
+    mov edi, 33
+    mov eax, SYS_EXIT
+    int 0x80
+.pipeOwnerParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 32
+    jne .failPipeOwner
+    ; The parent can still use its own pipe.
+    mov rdi, r15
+    lea rsi, [rel msgPipe]
+    mov edx, msgPipeEnd - msgPipe
+    mov eax, SYS_PIPE_WRITE
+    int 0x80
+    cmp rax, msgPipeEnd - msgPipe
+    jne .failPipeOwner
+    mov rdi, r15
+    lea rsi, [rel pipeBuf]
+    mov edx, 32
+    mov eax, SYS_PIPE_READ
+    int 0x80
+    cmp rax, msgPipeEnd - msgPipe
+    jne .failPipeOwner
+    mov rdi, r15
+    mov eax, SYS_PIPE_CLOSE
+    int 0x80
+    test rax, rax
+    jnz .failPipeOwner
+
     ; A buffer inside the region but on an unmapped page must fail cleanly.
     mov rdi, USER_BASE + 0x1F000
     mov esi, 8
@@ -427,6 +486,9 @@ start:
     jmp .exit
 .failDir:
     mov edi, 14
+    jmp .exit
+.failPipeOwner:
+    mov edi, 16
 .exit:
     mov eax, SYS_EXIT
     int 0x80

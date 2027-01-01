@@ -250,8 +250,11 @@ syscallDispatch:
     jmp .ret
 
 .pipe:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .pipeBad
     call pipeCreate
-    movsxd rax, eax
     jmp .ret
 
 .pipeWrite:
@@ -273,6 +276,8 @@ syscallDispatch:
     call userCopyFromUser
     test eax, eax
     jnz .pipeFault
+    mov rax, [rel currentThread]
+    mov ecx, [rax + THREAD_PROC]
     mov edi, ebx
     mov rsi, rsp
     mov rdx, r14
@@ -295,6 +300,8 @@ syscallDispatch:
     test eax, eax
     jz .pipeBad
     sub rsp, 512
+    mov rax, [rel currentThread]
+    mov ecx, [rax + THREAD_PROC]
     mov edi, ebx
     mov rsi, rsp
     mov rdx, r14
@@ -322,6 +329,8 @@ syscallDispatch:
     jmp .ret
 
 .pipeClose:
+    mov rax, [rel currentThread]
+    mov esi, [rax + THREAD_PROC]
     mov edi, [r12 + REGS_RDI]
     call pipeClose
     jmp .ret

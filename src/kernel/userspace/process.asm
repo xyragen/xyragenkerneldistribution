@@ -20,6 +20,7 @@ global procDropCaps
 extern userSpaceDestroy
 extern userTestStatus
 extern threadSleep
+extern pipeCloseOwner
 
 section .bss
 alignb 16
@@ -126,17 +127,22 @@ procRemove:
 ; with parent 0 reports its status through userTestStatus and frees its slot.
 procExit:
     push rbx
+    push r12
+    mov r12d, edi
     call procGet
     test rax, rax
     jz .out
     mov rbx, rax
     mov [rbx + PROC_EXIT], esi
     mov dword [rbx + PROC_STATE], PROC_STATE_ZOMBIE
+    mov edi, r12d
+    call pipeCloseOwner
     cmp dword [rbx + PROC_PARENT], 0
     jne .out
     mov [rel userTestStatus], esi
     mov dword [rbx + PROC_STATE], PROC_STATE_FREE
 .out:
+    pop r12
     pop rbx
     ret
 

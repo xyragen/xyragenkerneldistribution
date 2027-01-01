@@ -33,6 +33,12 @@ extern procGetCaps
 extern procSetCaps
 extern procDropCaps
 extern privacyCheck
+extern pipeInit
+extern pipeCreate
+extern pipeWrite
+extern pipeRead
+extern pipeClose
+extern pipeCloseOwner
 extern threadCreate
 extern threadSleep
 extern testPass
@@ -45,13 +51,16 @@ tCopy: db "user memory copy", 0
 tDestroy: db "user address space destroy", 0
 tProc: db "user process table", 0
 tCaps: db "user capabilities", 0
+tPipe: db "user pipes per process", 0
 tPreempt: db "user ring 3 preemption", 0
+pipeData: db "abc"
 rSpace: db "user space create or map failed", 0
 rRing: db "user demo exit status not zero", 0
 rCopy: db "copy helper failed or accepted bad memory", 0
 rDestroy: db "user pages or tables were not released", 0
 rProc: db "process create, exit or wait failed", 0
 rCaps: db "process capability mask, privacy check or drop failed", 0
+rPipe: db "pipe owner check, close on exit or owner close failed", 0
 rPreempt: db "ring 3 loop was not preempted by a ready rt thread", 0
 thrNamePreempt: db "preempt", 0
 copyPattern: dq 0x1122334455667788
@@ -59,6 +68,7 @@ copyPattern: dq 0x1122334455667788
 section .bss
 alignb 8
 copyScratch: resq 1
+pipeScratch: resb 8
 userPreemptSeen: resd 1
 alignb 8
 savedRoot: resq 1
@@ -119,6 +129,9 @@ runUserTests:
     lea rsi, [rel rSpace]
     call testFail
     lea rdi, [rel tCaps]
+    lea rsi, [rel rSpace]
+    call testFail
+    lea rdi, [rel tPipe]
     lea rsi, [rel rSpace]
     call testFail
     lea rdi, [rel tPreempt]
@@ -301,10 +314,111 @@ runUserTests:
     jne .capsFail
     lea rdi, [rel tCaps]
     call testPass
-    jmp .preemptTest
+    jmp .pipeTest
 .capsFail:
     lea rdi, [rel tCaps]
     lea rsi, [rel rCaps]
+    call testFail
+
+.pipeTest:
+    call pipeInit
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, 99
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .pipeFail
+    mov r12d, eax
+    mov rdi, [rel userRoot]
+    movzx esi, byte [rel pagingLevel]
+    mov edx, 99
+    xor ecx, ecx
+    call procCreate
+    test eax, eax
+    js .pipeFail
+    mov r13d, eax
+    mov edi, r12d
+    call pipeCreate
+    test rax, rax
+    js .pipeFail
+    mov r14, rax
+    mov rdi, r14
+    lea rsi, [rel pipeData]
+    mov edx, 3
+    mov ecx, r13d
+    call pipeWrite
+    cmp rax, -1
+    jne .pipeFail
+    mov rdi, r14
+    lea rsi, [rel pipeScratch]
+    mov edx, 3
+    mov ecx, r13d
+    call pipeRead
+    cmp rax, -1
+    jne .pipeFail
+    mov rdi, r14
+    mov esi, r13d
+    call pipeClose
+    cmp rax, -1
+    jne .pipeFail
+    mov rdi, r14
+    lea rsi, [rel pipeData]
+    mov edx, 3
+    mov ecx, r12d
+    call pipeWrite
+    cmp rax, 3
+    jne .pipeFail
+    mov rdi, r14
+    lea rsi, [rel pipeScratch]
+    mov edx, 3
+    mov ecx, r12d
+    call pipeRead
+    cmp rax, 3
+    jne .pipeFail
+    mov edi, r13d
+    call pipeCreate
+    test rax, rax
+    js .pipeFail
+    mov r15, rax
+    mov edi, r13d
+    mov esi, 5
+    call procExit
+    mov rdi, r15
+    lea rsi, [rel pipeData]
+    mov edx, 3
+    mov ecx, r13d
+    call pipeWrite
+    cmp rax, -1
+    jne .pipeFail
+    mov edi, r13d
+    mov esi, 99
+    call procWait
+    cmp eax, 5
+    jne .pipeFail
+    mov edi, r12d
+    call pipeCloseOwner
+    mov rdi, r14
+    lea rsi, [rel pipeData]
+    mov edx, 3
+    mov ecx, r12d
+    call pipeWrite
+    cmp rax, -1
+    jne .pipeFail
+    mov edi, r12d
+    mov esi, 6
+    call procExit
+    mov edi, r12d
+    mov esi, 99
+    call procWait
+    cmp eax, 6
+    jne .pipeFail
+    lea rdi, [rel tPipe]
+    call testPass
+    jmp .preemptTest
+.pipeFail:
+    lea rdi, [rel tPipe]
+    lea rsi, [rel rPipe]
     call testFail
 
 .preemptTest:
