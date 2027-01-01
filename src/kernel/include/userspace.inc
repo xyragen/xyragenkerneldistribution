@@ -51,6 +51,8 @@
 %define SYS_SETGID              43
 %define SYS_KILL                44
 %define SYS_EXECVE              45
+%define SYS_DUP                 46
+%define SYS_DUP2                47
 
 %define SIGKILL                 9
 %define SIGTERM                 15
@@ -108,7 +110,13 @@
 %define PROC_GID                176
 %define PROC_UMASK              180
 %define PROC_PENDING            184
-%define PROC_SIZE               192
+%define PROC_FDFLAGS            192
+%define PROC_SIZE               200
+
+; Per-descriptor flags byte: access mode plus O_APPEND.
+%define FD_FL_READ              1
+%define FD_FL_WRITE             2
+%define FD_FL_APPEND            4
 
 %define UTS_FIELD_SIZE          65
 %define UTS_SIZE                (6 * UTS_FIELD_SIZE)
