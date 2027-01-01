@@ -36,15 +36,48 @@ def fat_size(total_sectors):
         fatsz = need
 
 
+def dirent_short(short, attr, cluster, size):
+    return struct.pack(
+        "<11sBBBHHHHHHHI", short, attr, 0, 0, 0, 0, 0,
+        (cluster >> 16) & 0xFFFF, 0, 0, cluster & 0xFFFF, size)
+
+
 def dirent(name, attr, cluster, size):
     base, _, ext = name.partition(".")
     if name in (".", ".."):
         short = name.ljust(11)
     else:
         short = base.ljust(8)[:8] + ext.ljust(3)[:3]
-    return struct.pack(
-        "<11sBBBHHHHHHHI", short.encode("ascii"), attr, 0, 0, 0, 0, 0,
-        (cluster >> 16) & 0xFFFF, 0, 0, cluster & 0xFFFF, size)
+    return dirent_short(short.encode("ascii"), attr, cluster, size)
+
+
+def lfn_checksum(short):
+    total = 0
+    for byte in short:
+        total = (((total & 1) << 7) + (total >> 1) + byte) & 0xFF
+    return total
+
+
+def dirent_long(long_name, short, attr, cluster, size):
+    chars = [ord(c) for c in long_name] + [0]
+    while len(chars) % 13:
+        chars.append(0xFFFF)
+    count = len(chars) // 13
+    checksum = lfn_checksum(short)
+    entries = b""
+    for seq in range(count, 0, -1):
+        part = chars[(seq - 1) * 13:seq * 13]
+        raw = struct.pack("<13H", *part)
+        entry = bytearray(32)
+        entry[0] = seq | (0x40 if seq == count else 0)
+        entry[1:11] = raw[0:10]
+        entry[11] = 0x0F
+        entry[12] = 0
+        entry[13] = checksum
+        entry[14:26] = raw[10:22]
+        entry[28:32] = raw[22:26]
+        entries += bytes(entry)
+    return entries + dirent_short(short, attr, cluster, size)
 
 
 def make_boot_sector(fatsz):
@@ -110,6 +143,8 @@ def pack(args):
     if efi:
         efi_cluster, _ = alloc_chain(efi)
     kernel_cluster, _ = alloc_chain(kernel)
+    long_data = b"long file data\n"
+    long_cluster, _ = alloc_chain(long_data)
     if next_cluster > clusters + 2:
         raise ValueError("files do not fit in the FAT16 volume")
 
@@ -133,7 +168,9 @@ def pack(args):
         boot_dir += dirent("BOOTX64.EFI", 0x20, efi_cluster, len(efi))
     xkd_dir = dirent(".", 0x10, xkd_dir_cluster, 0) \
         + dirent("..", 0x10, efi_dir_cluster, 0) \
-        + dirent("KERNEL.BIN", 0x20, kernel_cluster, len(kernel))
+        + dirent("KERNEL.BIN", 0x20, kernel_cluster, len(kernel)) \
+        + dirent_long("Long File Name.txt", b"LONGFI~1TXT", 0x20,
+                      long_cluster, len(long_data))
 
     data = bytearray()
     data += pad_cluster(efi_dir)
@@ -142,6 +179,7 @@ def pack(args):
     if efi:
         data += efi.ljust(((len(efi) + CLUSTER_SIZE - 1) // CLUSTER_SIZE) * CLUSTER_SIZE, b"\x00")
     data += kernel.ljust(((len(kernel) + CLUSTER_SIZE - 1) // CLUSTER_SIZE) * CLUSTER_SIZE, b"\x00")
+    data += long_data.ljust(CLUSTER_SIZE, b"\x00")
 
     data_start_sector = RESERVED + NUM_FATS * fatsz + ROOT_SECTORS
     expected_sectors = PART_SECTORS - data_start_sector

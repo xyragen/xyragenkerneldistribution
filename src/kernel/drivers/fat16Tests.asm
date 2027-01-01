@@ -21,6 +21,10 @@ fatPathKernel: db "EFI/XKD/KERNEL.BIN"
 fatPathBoot: db "EFI/BOOT/BOOTX64.EFI"
 fatPathMissing: db "EFI/NOPE.TXT"
 fatPathDir: db "EFI/XKD"
+fatPathLong: db "EFI/XKD/Long File Name.txt"
+fatPathLongLower: db "efi/xkd/long file name.txt"
+fatPathLongShort: db "EFI/XKD/LONGFI~1.TXT"
+fatLongExpect: db "long file data", 10
 
 section .bss
 alignb 8
@@ -55,6 +59,44 @@ runFat16Tests:
     cmp rax, 8
     jne .fail
     cmp word [rel fatFileBuf], 0x5A4D
+    jne .fail
+    ; Long file name lookup: exact case, lower case and the 8.3 alias.
+    lea rdi, [rel fatPathLong]
+    mov esi, 26
+    lea rdx, [rel fatFileBuf]
+    mov ecx, 512
+    call fat16ReadFile
+    cmp rax, 15
+    jne .fail
+    lea rsi, [rel fatFileBuf]
+    lea rdi, [rel fatLongExpect]
+    mov ecx, 15
+    cld
+    repe cmpsb
+    jne .fail
+    lea rdi, [rel fatPathLongLower]
+    mov esi, 26
+    lea rdx, [rel fatFileBuf]
+    mov ecx, 512
+    call fat16ReadFile
+    cmp rax, 15
+    jne .fail
+    lea rsi, [rel fatFileBuf]
+    lea rdi, [rel fatLongExpect]
+    mov ecx, 15
+    repe cmpsb
+    jne .fail
+    lea rdi, [rel fatPathLongShort]
+    mov esi, 20
+    lea rdx, [rel fatFileBuf]
+    mov ecx, 512
+    call fat16ReadFile
+    cmp rax, 15
+    jne .fail
+    lea rsi, [rel fatFileBuf]
+    lea rdi, [rel fatLongExpect]
+    mov ecx, 15
+    repe cmpsb
     jne .fail
     lea rdi, [rel fatPathDir]
     mov esi, 7

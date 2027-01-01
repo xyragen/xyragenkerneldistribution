@@ -4,9 +4,11 @@
 ; Read only FAT16 driver on top of the AHCI block driver. fat16Init reads
 ; the MBR partition entry and the boot sector, checks the BPB geometry and
 ; the FAT16 cluster count range, and records the FAT, root and data
-; sector bases. Paths are slash separated uppercase 8.3 names such as
-; "EFI/XKD/KERNEL.BIN". Long file name entries are skipped. Reads follow
-; the cluster chain one sector at a time through a single sector buffer.
+; sector bases. Paths are slash separated names such as
+; "EFI/XKD/KERNEL.BIN". A component matches an 8.3 name or a long file name
+; collected from the preceding LFN entries, without ASCII case. Reads
+; follow the cluster chain one sector at a time through a single sector
+; buffer.
 
 global fat16Init
 global fat16ReadFile
@@ -21,6 +23,13 @@ alignb 8
 fatSectorBuf: resb 512
 fatShortBuf: resb 16
 fatEntryOut: resb 16
+fatCompPtr: resq 1
+fatCompLen: resd 1
+fatShortValid: resd 1
+fatLfnActive: resd 1
+fatLfnChecksum: resd 1
+fatLfnLen: resd 1
+fatLfnBuf: resb 261
 fatSpc: resd 1
 fatRootEntries: resd 1
 fatRootSectors: resd 1
@@ -125,62 +134,217 @@ fat16ShortName:
     pop rbx
     ret
 
-; fat16ScanSector(rdi = short name, rsi = out record) -> eax = 0 found,
-; 1 no match in this sector, 2 end of directory. The record holds the
-; first cluster dword, the file size dword and the attribute dword.
+; fat16ResetLfn(): clears the long file name state collected so far.
+fat16ResetLfn:
+    mov dword [rel fatLfnActive], 0
+    mov dword [rel fatLfnChecksum], 0
+    mov dword [rel fatLfnLen], 0
+    ret
+
+; fat16NameCmp(rdi = component, esi = length) -> eax = 1 when the component
+; equals the collected long name, without ASCII case.
+fat16NameCmp:
+    cmp esi, [rel fatLfnLen]
+    jne .no
+    lea r8, [rel fatLfnBuf]
+    xor ecx, ecx
+.loop:
+    cmp ecx, esi
+    jae .yes
+    movzx eax, byte [rdi + rcx]
+    movzx edx, byte [r8 + rcx]
+    cmp al, 'a'
+    jb .upper1
+    cmp al, 'z'
+    ja .upper1
+    sub al, 32
+.upper1:
+    cmp dl, 'a'
+    jb .upper2
+    cmp dl, 'z'
+    ja .upper2
+    sub dl, 32
+.upper2:
+    cmp al, dl
+    jne .no
+    inc ecx
+    jmp .loop
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+
+; fat16ScanSector(rdi = out record) -> eax = 0 found, 1 no match in this
+; sector, 2 end of directory. Global component pointer and length select
+; the name to find. The record holds the first cluster dword, the file
+; size dword and the attribute dword.
 fat16ScanSector:
     push rbx
+    push rbp
     push r12
     push r13
+    push r14
+    push r15
     mov r12, rdi
-    mov r13, rsi
     lea rbx, [rel fatSectorBuf]
-    mov ecx, 16
+    mov r13d, 16
 .entry:
     movzx eax, byte [rbx]
     test eax, eax
     jz .end
     cmp eax, 0xE5
-    je .next
+    je .deleted
     movzx eax, byte [rbx + 11]
-    and eax, 0x0F
-    cmp eax, 0x0F
+    mov edx, eax
+    and edx, 0x0F
+    cmp edx, 0x0F
+    je .lfn
+    cmp dword [rel fatLfnActive], 0
+    je .shortCheck
+    xor r8d, r8d
+    xor r9d, r9d
+.sum:
+    movzx eax, byte [rbx + r9]
+    mov edx, r8d
+    shr edx, 1
+    and r8d, 1
+    shl r8d, 7
+    add r8d, edx
+    add r8d, eax
+    and r8d, 0xFF
+    inc r9d
+    cmp r9d, 11
+    jb .sum
+    cmp r8d, [rel fatLfnChecksum]
+    jne .shortReset
+    mov rdi, [rel fatCompPtr]
+    mov esi, [rel fatCompLen]
+    call fat16NameCmp
+    test eax, eax
+    jnz .found
+.shortReset:
+    call fat16ResetLfn
+.shortCheck:
+    cmp dword [rel fatShortValid], 0
     je .next
-    xor edx, edx
-.cmp:
-    mov al, [r12 + rdx]
-    cmp al, [rbx + rdx]
+    lea r8, [rel fatShortBuf]
+    xor ecx, ecx
+.shortCmp:
+    mov al, [r8 + rcx]
+    cmp al, [rbx + rcx]
     jne .next
-    inc edx
-    cmp edx, 11
-    jb .cmp
+    inc ecx
+    cmp ecx, 11
+    jb .shortCmp
+.found:
     movzx eax, word [rbx + 26]
     movzx edx, word [rbx + 20]
     shl edx, 16
     or eax, edx
-    mov [r13], eax
+    mov [r12], eax
     mov eax, [rbx + 28]
-    mov [r13 + 4], eax
+    mov [r12 + 4], eax
     movzx eax, byte [rbx + 11]
-    mov [r13 + 8], eax
+    mov [r12 + 8], eax
+    call fat16ResetLfn
     xor eax, eax
     jmp .out
+.lfn:
+    movzx eax, byte [rbx]
+    test eax, 0x40
+    jz .lfnCont
+    call fat16ResetLfn
+    mov dword [rel fatLfnActive], 1
+    movzx ecx, byte [rbx + 13]
+    mov [rel fatLfnChecksum], ecx
+    lea rdi, [rel fatLfnBuf]
+    xor eax, eax
+    mov ecx, 261
+    cld
+    rep stosb
+.lfnCont:
+    cmp dword [rel fatLfnActive], 0
+    je .next
+    movzx eax, byte [rbx]
+    and eax, 0x1F
+    test eax, eax
+    jz .next
+    cmp eax, 20
+    ja .next
+    dec eax
+    imul eax, eax, 13
+    mov r14d, eax
+    lea rbp, [rel fatLfnBuf]
+    add rbp, r14
+    xor r15d, r15d
+.chars:
+    cmp r15d, 13
+    jae .next
+    cmp r15d, 5
+    jb .first5
+    cmp r15d, 11
+    jb .next6
+    mov eax, r15d
+    sub eax, 11
+    shl eax, 1
+    add eax, 28
+    jmp .charLoad
+.first5:
+    mov eax, r15d
+    shl eax, 1
+    inc eax
+    jmp .charLoad
+.next6:
+    mov eax, r15d
+    sub eax, 5
+    shl eax, 1
+    add eax, 14
+.charLoad:
+    movzx edx, word [rbx + rax]
+    test edx, edx
+    jz .next
+    cmp edx, 0xFFFF
+    je .next
+    cmp edx, 0x7F
+    ja .nonAscii
+    mov [rbp + r15], dl
+    jmp .charStored
+.nonAscii:
+    mov byte [rbp + r15], 0xFF
+.charStored:
+    mov ecx, r14d
+    add ecx, r15d
+    inc ecx
+    cmp ecx, [rel fatLfnLen]
+    jbe .lenOk
+    mov [rel fatLfnLen], ecx
+.lenOk:
+    inc r15d
+    jmp .chars
+.deleted:
+    call fat16ResetLfn
 .next:
     add rbx, 32
-    dec ecx
+    dec r13d
     jnz .entry
     mov eax, 1
     jmp .out
 .end:
+    call fat16ResetLfn
     mov eax, 2
 .out:
+    pop r15
+    pop r14
     pop r13
     pop r12
+    pop rbp
     pop rbx
     ret
 
-; fat16FindEntry(edi = directory cluster, 0 for root, rsi = short name,
-; rdx = out record) -> eax = 0 found, -1 missing or read error.
+; fat16FindEntry(edi = directory cluster, 0 for root, rsi = out record)
+; -> eax = 0 found, -1 missing or read error.
 fat16FindEntry:
     push rbx
     push r12
@@ -188,8 +352,8 @@ fat16FindEntry:
     push r14
     push r15
     mov r12d, edi
-    mov r13, rsi
-    mov r14, rdx
+    mov r14, rsi
+    call fat16ResetLfn
     test r12d, r12d
     jnz .clusterDir
     xor r15d, r15d
@@ -202,8 +366,7 @@ fat16FindEntry:
     call ahciReadSector
     test eax, eax
     jnz .fail
-    mov rdi, r13
-    mov rsi, r14
+    mov rdi, r14
     call fat16ScanSector
     test eax, eax
     jz .ok
@@ -233,8 +396,7 @@ fat16FindEntry:
     call ahciReadSector
     test eax, eax
     jnz .fail
-    mov rdi, r13
-    mov rsi, r14
+    mov rdi, r14
     call fat16ScanSector
     test eax, eax
     jz .ok
@@ -302,16 +464,20 @@ fat16Lookup:
     jz .fail
     lea rdi, [r12 + r15]
     mov esi, eax
+    mov [rel fatCompPtr], rdi
+    mov [rel fatCompLen], esi
+    mov dword [rel fatShortValid], 0
     lea rdx, [rel fatShortBuf]
     push rcx
     call fat16ShortName
     pop rcx
     test eax, eax
-    jnz .fail
+    jnz .shortDone
+    mov dword [rel fatShortValid], 1
+.shortDone:
     push rcx
     mov edi, ebx
-    lea rsi, [rel fatShortBuf]
-    lea rdx, [rel fatEntryOut]
+    lea rsi, [rel fatEntryOut]
     call fat16FindEntry
     pop rcx
     test eax, eax
