@@ -443,6 +443,81 @@ start:
     test rax, rax
     jnz .failPerm
 
+    ; Signals: existence check, SIGKILL delivery and wait status, invalid
+    ; signal number and permission check for another uid.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failSig
+    jnz .sigParent
+.sigChildLoop:
+    mov eax, SYS_YIELD
+    int 0x80
+    jmp .sigChildLoop
+.sigParent:
+    mov r12, rax
+    mov rdi, r12
+    xor esi, esi
+    mov eax, SYS_KILL
+    int 0x80
+    test rax, rax
+    jnz .failSig
+    mov rdi, r12
+    mov esi, 99
+    mov eax, SYS_KILL
+    int 0x80
+    cmp rax, -EINVAL
+    jne .failSig
+    mov rdi, 0x12345
+    xor esi, esi
+    mov eax, SYS_KILL
+    int 0x80
+    cmp rax, -ESRCH
+    jne .failSig
+    mov rdi, r12
+    mov esi, 9
+    mov eax, SYS_KILL
+    int 0x80
+    test rax, rax
+    jnz .failSig
+    mov rdi, r12
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 9
+    jne .failSig
+    mov eax, SYS_GETPID
+    int 0x80
+    mov r12, rax
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failSig
+    jnz .sigPermParent
+    mov edi, 1000
+    mov eax, SYS_SETUID
+    int 0x80
+    test rax, rax
+    jnz .sigPermChildBad
+    mov rdi, r12
+    xor esi, esi
+    mov eax, SYS_KILL
+    int 0x80
+    cmp rax, -EPERM
+    jne .sigPermChildBad
+    mov edi, 52
+    mov eax, SYS_EXIT
+    int 0x80
+.sigPermChildBad:
+    mov edi, 53
+    mov eax, SYS_EXIT
+    int 0x80
+.sigPermParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 52 << 8
+    jne .failSig
+
     mov eax, SYS_GETPID
     int 0x80
     test rax, rax
@@ -1503,6 +1578,9 @@ start:
     jmp .exit
 .failPerm:
     mov edi, 28
+    jmp .exit
+.failSig:
+    mov edi, 29
 .exit:
     mov eax, SYS_EXIT
     int 0x80
