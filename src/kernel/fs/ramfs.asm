@@ -20,8 +20,11 @@ global ramfsBase
 %define NODE_GEN        56
 %define NODE_USED       60
 %define NODE_TYPE       64
-%define NODE_DATA       68
-%define NODE_STRIDE     8260
+%define NODE_MODE       68
+%define NODE_UID        72
+%define NODE_GID        76
+%define NODE_DATA       80
+%define NODE_STRIDE     8272
 
 global ramfsNode
 global ramfsPackId
@@ -38,6 +41,8 @@ global ramfsWrite
 global ramfsSize
 global ramfsType
 global ramfsStat
+global ramfsChmod
+global ramfsChown
 
 %define NODE_TYPE_FILE  0
 %define NODE_TYPE_DIR   1
@@ -66,6 +71,8 @@ ramfsOps:
     dq ramfsStat
     dq ramfsPackId
     dq ramfsCheckFd
+    dq ramfsChmod
+    dq ramfsChown
 
 section .text
 
@@ -322,6 +329,14 @@ ramfsCreateNode:
     mov dword [rbx + NODE_SIZE], 0
     mov dword [rbx + NODE_USED], 1
     mov [rbx + NODE_TYPE], r14d
+    mov eax, MODE_FILE
+    cmp r14d, NODE_TYPE_DIR
+    jne .modeOk
+    mov eax, MODE_DIR
+.modeOk:
+    mov [rbx + NODE_MODE], eax
+    mov dword [rbx + NODE_UID], 0
+    mov dword [rbx + NODE_GID], 0
     mov eax, r15d
     jmp .out
 .fail:
@@ -401,6 +416,9 @@ ramfsUnlink:
     mov dword [r15 + NODE_NAMELEN], 0
     mov dword [r15 + NODE_SIZE], 0
     mov dword [r15 + NODE_TYPE], 0
+    mov dword [r15 + NODE_MODE], 0
+    mov dword [r15 + NODE_UID], 0
+    mov dword [r15 + NODE_GID], 0
     xor eax, eax
     jmp .out
 .fail:
@@ -887,7 +905,7 @@ ramfsRename:
     ret
 
 ; ramfsStat(rdi = path, esi = length, rdx = out buffer) -> eax = 0 ok, -1 bad
-; path. Writes the node type at [rdx] and the size at [rdx + 4].
+; path. Writes type, size, mode, uid and gid into the 24 byte record.
 ramfsStat:
     push rbx
     mov rbx, rdx
@@ -902,10 +920,61 @@ ramfsStat:
     mov [rbx], ecx
     mov ecx, [rax + NODE_SIZE]
     mov [rbx + 4], ecx
+    mov ecx, [rax + NODE_MODE]
+    mov [rbx + 8], ecx
+    mov ecx, [rax + NODE_UID]
+    mov [rbx + 12], ecx
+    mov ecx, [rax + NODE_GID]
+    mov [rbx + 16], ecx
+    mov dword [rbx + 20], 0
     xor eax, eax
     jmp .out
 .bad:
     mov eax, -1
 .out:
+    pop rbx
+    ret
+
+; ramfsChmod(edi = node id, esi = mode) -> eax = 0 ok, -1 bad id. Stores
+; the low nine permission bits.
+ramfsChmod:
+    push rbx
+    mov ebx, esi
+    call ramfsNode
+    test rax, rax
+    jz .bad
+    and ebx, MODE_PERM_MASK
+    mov [rax + NODE_MODE], ebx
+    xor eax, eax
+    pop rbx
+    ret
+.bad:
+    mov eax, -1
+    pop rbx
+    ret
+
+; ramfsChown(edi = node id, esi = uid, edx = gid) -> eax = 0 ok, -1 bad id.
+; A value of -1 leaves that owner field unchanged.
+ramfsChown:
+    push rbx
+    mov ebx, esi
+    push rdx
+    call ramfsNode
+    pop rdx
+    test rax, rax
+    jz .bad
+    cmp ebx, -1
+    je .keepUid
+    mov [rax + NODE_UID], ebx
+.keepUid:
+    cmp edx, -1
+    je .keepGid
+    mov [rax + NODE_GID], edx
+.keepGid:
+    xor eax, eax
+    pop rbx
+    ret
+.bad:
+    mov eax, -1
     pop rbx
     ret
