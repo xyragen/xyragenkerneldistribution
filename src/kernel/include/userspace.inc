@@ -49,6 +49,10 @@
 %define SYS_GETGID              41
 %define SYS_SETUID              42
 %define SYS_SETGID              43
+%define SYS_KILL                44
+
+%define SIGKILL                 9
+%define SIGTERM                 15
 
 ; File descriptor entry: low dword is a packed vfs id, or a special
 ; descriptor marked by FD_SPECIAL. Special descriptors hold a console kind
@@ -102,7 +106,8 @@
 %define PROC_UID                172
 %define PROC_GID                176
 %define PROC_UMASK              180
-%define PROC_SIZE               184
+%define PROC_PENDING            184
+%define PROC_SIZE               192
 
 %define UTS_FIELD_SIZE          65
 %define UTS_SIZE                (6 * UTS_FIELD_SIZE)
