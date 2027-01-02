@@ -60,6 +60,10 @@ extern procCopySession
 extern procGetPpid
 extern procGetSid
 extern procSetSid
+extern ofdAlloc
+extern ofdRef
+extern ofdRelease
+extern ofdPtr
 extern vfsFind
 extern vfsCreate
 extern vfsPackId
@@ -1069,7 +1073,7 @@ syscallDispatch:
     test rax, rax
     jz .pipe2SrchRelease
     mov r14, rax
-    sub rsp, 16
+    sub rsp, 32
     mov dword [rsp], -1
     mov dword [rsp + 4], -1
     xor ecx, ecx
@@ -1091,13 +1095,22 @@ syscallDispatch:
     inc ecx
     jmp .pipe2Scan
 .pipe2Have:
+    call ofdAlloc
+    test eax, eax
+    js .pipe2OfdFail
+    mov [rsp + 8], eax
+    call ofdAlloc
+    test eax, eax
+    js .pipe2OfdFailOne
+    mov [rsp + 12], eax
     mov eax, [rsp]
     mov ecx, eax
     imul eax, eax, PROC_FD_SIZE
     mov edx, FD_SPECIAL | FD_PIPE
     or edx, r13d
     mov [r14 + rax + PROC_FDS], edx
-    mov dword [r14 + rax + PROC_FDS + 4], 0
+    mov edx, [rsp + 8]
+    mov [r14 + rax + PROC_FDS + 4], edx
     mov byte [r14 + PROC_FDFLAGS + rcx], FD_FL_READ
     mov eax, [rsp + 4]
     mov ecx, eax
@@ -1105,7 +1118,8 @@ syscallDispatch:
     mov edx, FD_SPECIAL | FD_PIPE | FD_PIPE_WRITE
     or edx, r13d
     mov [r14 + rax + PROC_FDS], edx
-    mov dword [r14 + rax + PROC_FDS + 4], 0
+    mov edx, [rsp + 12]
+    mov [r14 + rax + PROC_FDS + 4], edx
     mov byte [r14 + PROC_FDFLAGS + rcx], FD_FL_WRITE
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
@@ -1115,7 +1129,7 @@ syscallDispatch:
     call userCopyToUser
     test eax, eax
     jnz .pipe2CopyFail
-    add rsp, 16
+    add rsp, 32
     xor eax, eax
     jmp .ret
 .pipe2CopyFail:
@@ -1131,7 +1145,11 @@ syscallDispatch:
     mov dword [r14 + rax + PROC_FDS], 0
     mov dword [r14 + rax + PROC_FDS + 4], 0
     mov byte [r14 + PROC_FDFLAGS + rcx], 0
-    add rsp, 16
+    mov edi, [rsp + 8]
+    call ofdRelease
+    mov edi, [rsp + 12]
+    call ofdRelease
+    add rsp, 32
     mov edi, r13d
     xor esi, esi
     call pipeRelease
@@ -1140,8 +1158,21 @@ syscallDispatch:
     call pipeRelease
     mov rax, -EFAULT
     jmp .ret
+.pipe2OfdFailOne:
+    mov edi, [rsp + 8]
+    call ofdRelease
+.pipe2OfdFail:
+    add rsp, 32
+    mov edi, r13d
+    xor esi, esi
+    call pipeRelease
+    mov edi, r13d
+    mov esi, 1
+    call pipeRelease
+    mov rax, -ENFILE
+    jmp .ret
 .pipe2NoFd:
-    add rsp, 16
+    add rsp, 32
     mov edi, r13d
     xor esi, esi
     call pipeRelease
@@ -1168,7 +1199,7 @@ syscallDispatch:
     jmp .ret
 
 ; dup(rdi = old descriptor) -> new descriptor or negative errno. The new
-; descriptor gets the same object, offset and access flags.
+; descriptor shares the open file description, offset and access flags.
 .dup:
     mov rbx, [r12 + REGS_RDI]
     cmp rbx, PROC_FD_COUNT
@@ -1186,7 +1217,7 @@ syscallDispatch:
     mov r14d, [r13 + rax + PROC_FDS]
     test r14d, r14d
     jz .dupBadFd
-    mov edx, [r13 + rax + PROC_FDS + 4]
+    mov r8d, [r13 + rax + PROC_FDS + 4]
     movzx r15d, byte [r13 + PROC_FDFLAGS + rbx]
     xor ecx, ecx
 .dupScan:
@@ -1200,13 +1231,15 @@ syscallDispatch:
     jmp .dupScan
 .dupFound:
     mov [r13 + rax + PROC_FDS], r14d
-    mov [r13 + rax + PROC_FDS + 4], edx
+    mov [r13 + rax + PROC_FDS + 4], r8d
     mov [r13 + PROC_FDFLAGS + rcx], r15b
+    mov ebx, ecx
+    mov edi, r8d
+    call ofdRef
     mov edx, r14d
     and edx, FD_SPECIAL | FD_PIPE
     cmp edx, FD_SPECIAL | FD_PIPE
     jne .dupRet
-    mov ebx, ecx
     xor esi, esi
     test r14d, FD_PIPE_WRITE
     jz .dupRef
@@ -1215,10 +1248,8 @@ syscallDispatch:
     and r14d, FD_KIND_MASK
     mov edi, r14d
     call pipeRef
-    mov eax, ebx
-    jmp .ret
 .dupRet:
-    mov eax, ecx
+    mov eax, ebx
     jmp .ret
 .dupBadFd:
     mov rax, -EBADF
@@ -1231,7 +1262,7 @@ syscallDispatch:
     jmp .ret
 
 ; dup2(rdi = old descriptor, rsi = new descriptor): closes new when open and
-; copies old into it. Returns new or a negative errno.
+; installs a shared reference to old into it. Returns new or a negative errno.
 .dup2:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
@@ -1252,10 +1283,13 @@ syscallDispatch:
     mov r15d, [r14 + rax + PROC_FDS]
     test r15d, r15d
     jz .dup2BadFd
-    mov r8d, [r14 + rax + PROC_FDS + 4]
-    movzx r9d, byte [r14 + PROC_FDFLAGS + rbx]
+    mov edx, [r14 + rax + PROC_FDS + 4]
+    movzx ecx, byte [r14 + PROC_FDFLAGS + rbx]
     cmp rbx, r13
     je .dup2Same
+    sub rsp, 16
+    mov [rsp], edx
+    mov [rsp + 4], ecx
     mov eax, r13d
     imul eax, eax, PROC_FD_SIZE
     mov edi, [r14 + rax + PROC_FDS]
@@ -1264,9 +1298,7 @@ syscallDispatch:
     mov edx, edi
     and edx, FD_SPECIAL | FD_PIPE
     cmp edx, FD_SPECIAL | FD_PIPE
-    jne .dup2ClearNew
-    push r8
-    push r9
+    jne .dup2ReleaseOfd
     xor esi, esi
     test edi, FD_PIPE_WRITE
     jz .dup2Rel
@@ -1274,9 +1306,11 @@ syscallDispatch:
 .dup2Rel:
     and edi, FD_KIND_MASK
     call pipeRelease
-    pop r9
-    pop r8
-.dup2ClearNew:
+.dup2ReleaseOfd:
+    mov eax, r13d
+    imul eax, eax, PROC_FD_SIZE
+    mov edi, [r14 + rax + PROC_FDS + 4]
+    call ofdRelease
     mov eax, r13d
     imul eax, eax, PROC_FD_SIZE
     mov dword [r14 + rax + PROC_FDS], 0
@@ -1285,18 +1319,23 @@ syscallDispatch:
     mov eax, r13d
     imul eax, eax, PROC_FD_SIZE
     mov [r14 + rax + PROC_FDS], r15d
-    mov [r14 + rax + PROC_FDS + 4], r8d
-    mov [r14 + PROC_FDFLAGS + r13], r9b
+    mov edx, [rsp]
+    mov [r14 + rax + PROC_FDS + 4], edx
+    mov ecx, [rsp + 4]
+    mov [r14 + PROC_FDFLAGS + r13], cl
+    add rsp, 16
+    mov edi, edx
+    call ofdRef
     mov edx, r15d
     and edx, FD_SPECIAL | FD_PIPE
     cmp edx, FD_SPECIAL | FD_PIPE
     jne .dup2Done
-    mov edi, r15d
     xor esi, esi
     test r15d, FD_PIPE_WRITE
     jz .dup2Ref
     mov esi, 1
 .dup2Ref:
+    mov edi, r15d
     and edi, FD_KIND_MASK
     call pipeRef
 .dup2Done:
@@ -1531,13 +1570,25 @@ syscallDispatch:
     push rdx
     mov edi, ebx
     call vfsPackId
+    mov r9d, eax
+    pop rdx
+    pop r8
+    pop rcx
+    test r9d, r9d
+    js .openIoPop
+    push rcx
+    push r8
+    push rdx
+    push r9
+    call ofdAlloc
+    pop r9
     pop rdx
     pop r8
     pop rcx
     test eax, eax
-    js .openIoPop
-    mov [rcx + r8 + PROC_FDS], eax
-    mov dword [rcx + r8 + PROC_FDS + 4], 0
+    js .openNfilePop
+    mov [rcx + r8 + PROC_FDS], r9d
+    mov [rcx + r8 + PROC_FDS + 4], eax
     mov r9d, FD_FL_READ
     mov r10d, r14d
     and r10d, O_ACCMODE
@@ -1580,6 +1631,9 @@ syscallDispatch:
     jmp .openPopRet
 .openMfilePop:
     mov rax, -EMFILE
+    jmp .openPopRet
+.openNfilePop:
+    mov rax, -ENFILE
     jmp .openPopRet
 .openPopRet:
     add rsp, 128
@@ -1625,6 +1679,8 @@ syscallDispatch:
     and edi, FD_KIND_MASK
     call pipeRelease
 .closeClear:
+    mov edi, [r15 + r14 + PROC_FDS + 4]
+    call ofdRelease
     mov dword [r15 + r14 + PROC_FDS], 0
     mov dword [r15 + r14 + PROC_FDS + 4], 0
     xor eax, eax
@@ -1719,8 +1775,12 @@ syscallDispatch:
     js .readBadFd
     mov ebx, eax
     sub rsp, SYS_IO_BUF
+    mov edi, [r15 + 4]
+    call ofdPtr
+    test rax, rax
+    jz .readBadPop
+    mov esi, [rax]
     mov edi, ebx
-    mov esi, [r15 + 4]
     mov rdx, rsp
     mov ecx, r14d
     call vfsRead
@@ -1729,7 +1789,12 @@ syscallDispatch:
     test eax, eax
     jz .readZero
     mov r14d, eax
-    add [r15 + 4], eax
+    mov edi, [r15 + 4]
+    call ofdPtr
+    test rax, rax
+    jz .readNoAdvance
+    add [rax], r14d
+.readNoAdvance:
     mov rax, [rel currentThread]
     mov rcx, [rax + THREAD_CR3]
     mov rdi, r13
@@ -1744,6 +1809,10 @@ syscallDispatch:
 .readZero:
     xor eax, eax
     add rsp, SYS_IO_BUF
+    jmp .ret
+.readBadPop:
+    add rsp, SYS_IO_BUF
+    mov rax, -EBADF
     jmp .ret
 .readIoPop:
     mov rax, -EIO
@@ -1881,7 +1950,12 @@ syscallDispatch:
     call vfsSize
     test eax, eax
     js .writeFdBadFd
-    mov [r15 + 4], eax
+    mov edx, eax
+    mov edi, [r15 + 4]
+    call ofdPtr
+    test rax, rax
+    jz .writeFdBadFd
+    mov [rax], edx
 .writeFdNoAppend:
     sub rsp, SYS_IO_BUF
     mov rax, [rel currentThread]
@@ -1892,15 +1966,30 @@ syscallDispatch:
     call userCopyFromUser
     test eax, eax
     jnz .writeFdFaultPop
+    mov edi, [r15 + 4]
+    call ofdPtr
+    test rax, rax
+    jz .writeFdBadPop
+    mov esi, [rax]
     mov edi, ebx
-    mov esi, [r15 + 4]
     mov rdx, rsp
     mov ecx, r14d
     call vfsWrite
     test eax, eax
     js .writeFdIoPop
-    add [r15 + 4], eax
+    mov ebx, eax
+    mov edi, [r15 + 4]
+    call ofdPtr
+    test rax, rax
+    jz .writeFdAdvanceDone
+    add [rax], ebx
+.writeFdAdvanceDone:
+    mov eax, ebx
     add rsp, SYS_IO_BUF
+    jmp .ret
+.writeFdBadPop:
+    add rsp, SYS_IO_BUF
+    mov rax, -EBADF
     jmp .ret
 .writeFdIoPop:
     mov rax, -EIO
@@ -2574,8 +2663,8 @@ syscallDispatch:
     mov rax, -EINVAL
     jmp .ret
 
-; seek(rdi = fd, rsi = offset): sets the open file offset and returns it,
-; or a negative error number for a bad descriptor or offset.
+; seek(rdi = fd, rsi = offset): sets the shared open file offset and returns
+; it, or a negative error number for a bad descriptor or offset.
 .seek:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
@@ -2605,7 +2694,11 @@ syscallDispatch:
     js .seekBadFd
     mov r8d, ebx
     imul r8, r8, PROC_FD_SIZE
-    mov [r15 + r8 + PROC_FDS + 4], r13d
+    mov edi, [r15 + r8 + PROC_FDS + 4]
+    call ofdPtr
+    test rax, rax
+    jz .seekBadFd
+    mov [rax], r13d
     mov rax, r13
     jmp .ret
 .seekBadFd:
