@@ -45,6 +45,7 @@ extern pipeRef
 extern procCreate
 extern procExit
 extern procSignal
+extern procHasPending
 extern procWait
 extern procRemove
 extern procClosePipes
@@ -363,6 +364,53 @@ sysCheckDirs:
 .out:
     add rsp, 32
     pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; sysCheckParentWrite(rdi = resolved kernel path, rsi = length) -> rax = 0
+; when the caller may create or remove children in the parent directory, or
+; -EACCES when the parent denies write or search. Root and paths without a
+; parent directory slash pass; missing parents are left to the operation.
+sysCheckParentWrite:
+    push rbx
+    push r12
+    push r13
+    mov r12, rdi
+    mov r13d, esi
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .ok
+    call procGet
+    test rax, rax
+    jz .ok
+    cmp dword [rax + PROC_UID], 0
+    je .ok
+    xor ebx, ebx
+    xor ecx, ecx
+.scan:
+    cmp ecx, r13d
+    jae .scanDone
+    cmp byte [r12 + rcx], '/'
+    jne .next
+    mov ebx, ecx
+.next:
+    inc ecx
+    jmp .scan
+.scanDone:
+    test ebx, ebx
+    jz .ok
+    mov rdi, r12
+    mov esi, ebx
+    mov edx, 6
+    call sysCheckAccess
+    cmp rax, -EACCES
+    je .out
+.ok:
+    xor eax, eax
+.out:
     pop r13
     pop r12
     pop rbx
@@ -845,9 +893,18 @@ syscallDispatch:
     jmp .ret
 
 .sleep:
+    call procHasPending
+    test eax, eax
+    jnz .sleepIntr
     mov rdi, [r12 + REGS_RDI]
     call threadSleep
+    call procHasPending
+    test eax, eax
+    jnz .sleepIntr
     xor eax, eax
+    jmp .ret
+.sleepIntr:
+    mov rax, -EINTR
     jmp .ret
 
 .hwid:
@@ -1391,6 +1448,11 @@ syscallDispatch:
     jns .openExisting
     test r14, O_CREATE
     jz .openNoentPop
+    mov rdi, rsp
+    mov esi, r13d
+    call sysCheckParentWrite
+    test eax, eax
+    js .openPopRet
     mov rdi, rsp
     mov rsi, r13
     call vfsCreate
@@ -2079,6 +2141,11 @@ syscallDispatch:
     jz .mkdirInvalPop
     mov rdi, rsp
     mov esi, r13d
+    call sysCheckParentWrite
+    test eax, eax
+    js .mkdirPopRet
+    mov rdi, rsp
+    mov esi, r13d
     call vfsMkdir
     test eax, eax
     jns .mkdirCreated
@@ -2142,6 +2209,11 @@ syscallDispatch:
     mov r13d, eax
     test r13d, r13d
     jz .unlinkInvalPop
+    mov rdi, rsp
+    mov esi, r13d
+    call sysCheckParentWrite
+    test eax, eax
+    js .unlinkPopRet
     mov rdi, rsp
     mov esi, r13d
     call vfsUnlink
@@ -2220,6 +2292,15 @@ syscallDispatch:
     test eax, eax
     js .rdPathErr
     mov r13d, eax
+    test r13d, r13d
+    jz .rdCheckDone
+    mov rdi, rsp
+    mov esi, r13d
+    mov edx, 1
+    call sysCheckAccess
+    cmp rax, -EACCES
+    je .rdPopRet
+.rdCheckDone:
     mov rdi, rsp
     mov esi, r13d
     mov edx, r14d
@@ -2313,6 +2394,16 @@ syscallDispatch:
     mov r15d, eax
     test r15d, r15d
     jz .renInvalPop
+    mov rdi, rsp
+    mov esi, r13d
+    call sysCheckParentWrite
+    test eax, eax
+    js .renPopRet
+    lea rdi, [rsp + 64]
+    mov esi, r15d
+    call sysCheckParentWrite
+    test eax, eax
+    js .renPopRet
     mov rdi, rsp
     mov esi, r13d
     lea rdx, [rsp + 64]
