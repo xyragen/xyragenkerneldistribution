@@ -21,6 +21,8 @@ need_cmd objcopy
 need_cmd lld-link
 need_cmd python3
 need_cmd qemu-system-x86_64
+need_cmd mke2fs
+need_cmd debugfs
 
 ovmf_found=0
 for dir in /usr/share/edk2/OvmfX64 /usr/share/OVMF /usr/share/ovmf \
@@ -53,22 +55,22 @@ fi
 
 packages=()
 if command -v apt-get >/dev/null 2>&1; then
-    packages=(nasm binutils lld python3 qemu-system-x86 ovmf)
+    packages=(nasm binutils lld python3 qemu-system-x86 ovmf e2fsprogs)
     install_cmd=(apt-get install -y)
 elif command -v dnf >/dev/null 2>&1; then
-    packages=(nasm binutils lld python3 qemu-system-x86 edk2-ovmf)
+    packages=(nasm binutils lld python3 qemu-system-x86 edk2-ovmf e2fsprogs)
     install_cmd=(dnf install -y)
 elif command -v pacman >/dev/null 2>&1; then
-    packages=(nasm binutils lld python qemu-system-x86 edk2-ovmf)
+    packages=(nasm binutils lld python qemu-system-x86 edk2-ovmf e2fsprogs)
     install_cmd=(pacman -S --needed --noconfirm)
 elif command -v zypper >/dev/null 2>&1; then
-    packages=(nasm binutils lld python3 qemu-x86 edk2-ovmf)
+    packages=(nasm binutils lld python3 qemu-x86 edk2-ovmf e2fsprogs)
     install_cmd=(zypper install -y)
 elif command -v apk >/dev/null 2>&1; then
-    packages=(nasm binutils lld python3 qemu-system-x86_64 ovmf)
+    packages=(nasm binutils lld python3 qemu-system-x86_64 ovmf e2fsprogs)
     install_cmd=(apk add)
 else
-    echo "setup: no supported package manager found; install: nasm, binutils, lld, python3, qemu-system-x86_64 and OVMF" >&2
+    echo "setup: no supported package manager found; install: nasm, binutils, lld, python3, qemu-system-x86_64, e2fsprogs and OVMF" >&2
     exit 1
 fi
 
