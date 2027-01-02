@@ -124,6 +124,14 @@
 %define PROC_SIGREST            464
 %define PROC_SIZE               720
 
+; Open file description: shared offset and reference count. Descriptor
+; entries store the index of their open file description in the second
+; dword, so dup, dup2 and fork share one offset.
+%define MAX_OFDS                256
+%define OFD_SIZE                8
+%define OFD_OFFSET              0
+%define OFD_REFS                4
+
 ; Per-descriptor flags byte: access mode plus O_APPEND.
 %define FD_FL_READ              1
 %define FD_FL_WRITE             2
