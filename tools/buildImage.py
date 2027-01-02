@@ -37,6 +37,14 @@ FAT32_ROOT_CLUSTER = 2
 FAT32_CLUSTER_SIZE = FAT32_SPC * SECTOR
 EXT4_LBA = FAT32_LBA + FAT32_SECTORS
 EXT4_SECTORS = 16384
+EXFAT_LBA = EXT4_LBA + EXT4_SECTORS
+EXFAT_SECTORS = 8192
+EXFAT_SPC_SHIFT = 1
+EXFAT_CLUSTER_SIZE = SECTOR << EXFAT_SPC_SHIFT
+EXFAT_FAT_OFFSET = 24
+EXFAT_HEAP_OFFSET = 64
+EXFAT_CLUSTER_COUNT = (EXFAT_SECTORS - EXFAT_HEAP_OFFSET) >> EXFAT_SPC_SHIFT
+EXFAT_FAT_LENGTH = ((EXFAT_CLUSTER_COUNT + 2) * 4 + SECTOR - 1) // SECTOR
 
 
 def fat_size(total_sectors):
@@ -318,6 +326,156 @@ def pack(args):
     print("pack: kernel at LBA %d, %d sectors, %d bytes" % (kernel_lba, kernel_sectors, len(kernel)))
 
 
+def exfat_set_checksum(data):
+    total = 0
+    for byte in data:
+        total = (((total & 1) << 15) + (total >> 1) + byte) & 0xFFFF
+    return total
+
+
+def exfat_boot_checksum(data):
+    total = 0
+    for byte in data:
+        total = (((total & 1) << 31) + (total >> 1) + byte) & 0xFFFFFFFF
+    return total
+
+
+def exfat_name_hash(name):
+    raw = name.encode("utf-16-le")
+    units = list(struct.unpack("<%dH" % (len(raw) // 2), raw))
+    total = 0
+    for unit in units:
+        if 0x61 <= unit <= 0x7A:
+            unit -= 0x20
+        total = (((total & 1) << 15) + (total >> 1) + (unit & 0xFF)) & 0xFFFF
+        total = (((total & 1) << 15) + (total >> 1) + ((unit >> 8) & 0xFF)) & 0xFFFF
+    return total
+
+
+def exfat_label(name):
+    entry = bytearray(32)
+    entry[0] = 0x83
+    raw = name.encode("utf-16-le")[:22]
+    entry[2:2 + len(raw)] = raw
+    return bytes(entry)
+
+
+def exfat_entry_set(name, attributes, first_cluster, data_length, no_fat_chain=False):
+    raw = name.encode("utf-16-le")
+    units = list(struct.unpack("<%dH" % (len(raw) // 2), raw))
+    name_len = len(units)
+    name_entries = (name_len + 14) // 15
+    secondary_count = 1 + name_entries
+    primary = bytearray(32)
+    primary[0] = 0x85
+    primary[1] = secondary_count
+    struct.pack_into("<H", primary, 4, attributes)
+    stream = bytearray(32)
+    stream[0] = 0xC0
+    stream[1] = 0x01 | (0x02 if no_fat_chain else 0)
+    stream[3] = name_len
+    struct.pack_into("<H", stream, 4, exfat_name_hash(name))
+    struct.pack_into("<Q", stream, 8, data_length)
+    struct.pack_into("<I", stream, 20, first_cluster)
+    struct.pack_into("<Q", stream, 24, data_length)
+    padded = units + [0] * (name_entries * 15 - name_len)
+    names = b""
+    for i in range(0, len(padded), 15):
+        entry = bytearray(32)
+        entry[0] = 0xC1
+        struct.pack_into("<15H", entry, 2, *padded[i:i + 15])
+        names += bytes(entry)
+    entry_set = bytearray(bytes(primary) + bytes(stream) + names)
+    struct.pack_into("<H", entry_set, 2, exfat_set_checksum(entry_set))
+    return bytes(entry_set)
+
+
+def exfat_boot_sector():
+    bs = bytearray(SECTOR)
+    bs[0:3] = b"\xEB\x76\x90"
+    bs[3:11] = b"EXFAT   "
+    struct.pack_into(
+        "<QQIIIIIIHHBBBBB", bs, 64,
+        0, EXFAT_SECTORS, EXFAT_FAT_OFFSET, EXFAT_FAT_LENGTH,
+        EXFAT_HEAP_OFFSET, EXFAT_CLUSTER_COUNT, 2, 0x584B4433,
+        0x0100, 0, 9, EXFAT_SPC_SHIFT, 1, 0x80, 0xFF)
+    bs[510:512] = b"\x55\xAA"
+    return bytes(bs)
+
+
+def exfat_volume():
+    cluster_size = EXFAT_CLUSTER_SIZE
+
+    def pad(data):
+        if not data:
+            return b""
+        n = (len(data) + cluster_size - 1) // cluster_size
+        return data.ljust(n * cluster_size, b"\x00")
+
+    hello = b"exfat hello\n"
+    long_data = b"long exfat data\n"
+    unicode_data = b"unicode exfat\n"
+    inner = b"inner exfat\n"
+    contig = bytes((i * 7 + 3) & 0xFF for i in range(3000))
+    frag = bytes((i * 5 + 7) & 0xFF for i in range(4096))
+    root = exfat_label("XKDEXFAT")
+    root += exfat_entry_set("HELLO.TXT", 0x20, 4, len(hello))
+    root += exfat_entry_set("Long exFAT Name.txt", 0x20, 5, len(long_data))
+    root += exfat_entry_set("Caf\u00e9.txt", 0x20, 6, len(unicode_data))
+    root += exfat_entry_set("SUB", 0x10, 3, 0)
+    root += exfat_entry_set("CONTIG.BIN", 0x20, 8, len(contig), no_fat_chain=True)
+    root += exfat_entry_set("FRAG.BIN", 0x20, 12, len(frag))
+    root += exfat_entry_set("EMPTY.TXT", 0x20, 0, 0)
+    sub = exfat_entry_set("INNER.TXT", 0x20, 7, len(inner))
+    if len(root) > cluster_size or len(sub) > cluster_size:
+        raise ValueError("exFAT directories do not fit one cluster")
+    clusters = {
+        2: root.ljust(cluster_size, b"\x00"),
+        3: sub.ljust(cluster_size, b"\x00"),
+        4: pad(hello),
+        5: pad(long_data),
+        6: pad(unicode_data),
+        7: pad(inner),
+    }
+    contig_padded = pad(contig)
+    for i in range(len(contig_padded) // cluster_size):
+        clusters[8 + i] = contig_padded[i * cluster_size:(i + 1) * cluster_size]
+    frag_padded = pad(frag)
+    for idx, cluster in enumerate((12, 14, 16, 18)):
+        clusters[cluster] = frag_padded[idx * cluster_size:(idx + 1) * cluster_size]
+    fat = [0] * (EXFAT_CLUSTER_COUNT + 2)
+    fat[0] = 0xFFFFFFF8
+    fat[1] = 0xFFFFFFFF
+    fat[12] = 14
+    fat[14] = 16
+    fat[16] = 18
+    fat[18] = 0xFFFFFFFF
+    fat_bytes = struct.pack("<%dI" % len(fat), *fat)
+    if len(fat_bytes) > EXFAT_FAT_LENGTH * SECTOR:
+        raise ValueError("exFAT FAT table overflow")
+    fat_bytes = fat_bytes.ljust(EXFAT_FAT_LENGTH * SECTOR, b"\x00")
+    first11 = exfat_boot_sector() + b"\x00" * (10 * SECTOR)
+    checksum = exfat_boot_checksum(first11)
+    boot_region = first11 + struct.pack("<I", checksum) * (SECTOR // 4)
+    vol = bytearray(EXFAT_SECTORS * SECTOR)
+    vol[0:12 * SECTOR] = boot_region
+    vol[12 * SECTOR:24 * SECTOR] = boot_region
+    off = EXFAT_FAT_OFFSET * SECTOR
+    vol[off:off + len(fat_bytes)] = fat_bytes
+    for cluster, data in clusters.items():
+        lba = EXFAT_HEAP_OFFSET + (cluster - 2) * (1 << EXFAT_SPC_SHIFT)
+        off = lba * SECTOR
+        vol[off:off + len(data)] = data
+    return bytes(vol)
+
+
+def exfat(args):
+    vol = exfat_volume()
+    with open(args.out, "wb") as f:
+        f.write(vol)
+    print("exfat: wrote %s (%d bytes)" % (args.out, len(vol)))
+
+
 def assemble(args):
     with open(args.mbr, "rb") as f:
         mbr = bytearray(f.read())
@@ -345,14 +503,23 @@ def assemble(args):
             raise ValueError("ext4 image has unexpected size")
         struct.pack_into("<B3sB3sII", mbr, 478, 0, b"\xFE\xFF\xFF", 0x83,
                          b"\xFE\xFF\xFF", EXT4_LBA, EXT4_SECTORS)
+    exfat = b""
+    if args.exfat:
+        with open(args.exfat, "rb") as f:
+            exfat = f.read()
+        if len(exfat) != EXFAT_SECTORS * SECTOR:
+            raise ValueError("exFAT image has unexpected size")
+        struct.pack_into("<B3sB3sII", mbr, 494, 0, b"\xFE\xFF\xFF", 0x07,
+                         b"\xFE\xFF\xFF", EXFAT_LBA, EXFAT_SECTORS)
 
-    total = (FAT32_LBA + FAT32_SECTORS) * SECTOR + len(ext4)
+    total = (FAT32_LBA + FAT32_SECTORS) * SECTOR + len(ext4) + len(exfat)
     with open(args.out, "wb") as f:
         f.write(mbr)
         f.write(stage2.ljust(16 * SECTOR, b"\x00"))
         f.write(b"\x00" * ((PART_LBA - 1 - 16) * SECTOR))
         f.write(fat)
         f.write(ext4)
+        f.write(exfat)
     print("assemble: wrote %s (%d bytes)" % (args.out, total))
 
 
@@ -445,6 +612,7 @@ def main():
     a.add_argument("--mbr", required=True)
     a.add_argument("--stage2", required=True)
     a.add_argument("--ext4")
+    a.add_argument("--exfat")
     a.add_argument("--out", required=True)
     a.set_defaults(func=assemble)
     n = sub.add_parser("nvme")
@@ -453,6 +621,9 @@ def main():
     e = sub.add_parser("ext4")
     e.add_argument("--out", required=True)
     e.set_defaults(func=ext4)
+    x = sub.add_parser("exfat")
+    x.add_argument("--out", required=True)
+    x.set_defaults(func=exfat)
     args = parser.parse_args()
     try:
         args.func(args)
