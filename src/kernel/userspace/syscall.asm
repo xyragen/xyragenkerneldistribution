@@ -201,6 +201,17 @@ sysResolvePath:
 .fault:
     mov rax, -EFAULT
 .out:
+    test rax, rax
+    jle .retDone
+    push rax
+    mov rdi, r14
+    mov esi, eax
+    call sysCheckDirs
+    pop rcx
+    test rax, rax
+    js .retDone
+    mov rax, rcx
+.retDone:
     pop r15
     pop r14
     pop r13
@@ -210,7 +221,8 @@ sysResolvePath:
     ret
 
 ; sysCheckAccess(rdi = kernel path, rsi = length, edx = wanted bits, bit 0
-; read and bit 1 write) -> rax = 0 allowed, -EACCES denied, -EIO stat fail.
+; read, bit 1 write and bit 2 execute) -> rax = 0 allowed, -EACCES denied,
+; -EIO stat fail.
 ; Root and processes without a process entry are always allowed. Otherwise
 ; the owner bits apply when the caller uid matches the node owner and the
 ; other bits apply for a different uid.
@@ -249,8 +261,13 @@ sysCheckAccess:
     jz .deny
 .ownWrite:
     test r14d, 2
-    jz .allow
+    jz .ownExec
     test eax, S_IWUSR
+    jz .deny
+.ownExec:
+    test r14d, 4
+    jz .allow
+    test eax, S_IXUSR
     jz .deny
     jmp .allow
 .other:
@@ -260,8 +277,13 @@ sysCheckAccess:
     jz .deny
 .othWrite:
     test r14d, 2
-    jz .allow
+    jz .othExec
     test eax, S_IWOTH
+    jz .deny
+.othExec:
+    test r14d, 4
+    jz .allow
+    test eax, S_IXOTH
     jz .deny
 .allow:
     xor eax, eax
@@ -271,6 +293,73 @@ sysCheckAccess:
     jmp .out
 .statFail:
     mov rax, -EIO
+.out:
+    add rsp, 32
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; sysCheckDirs(rdi = resolved kernel path, rsi = length) -> rax = 0 when
+; every existing directory prefix allows search by the caller, -EACCES when
+; one lacks execute permission for the caller. Root and processes without
+; a process entry pass. Missing prefixes are left for the caller operation
+; to report.
+sysCheckDirs:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 32
+    mov r12, rdi
+    mov r13d, esi
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .ok
+    call procGet
+    test rax, rax
+    jz .ok
+    mov ebx, [rax + PROC_UID]
+    test ebx, ebx
+    jz .ok
+    xor r14d, r14d
+.loop:
+    cmp r14d, r13d
+    jae .ok
+    cmp byte [r12 + r14], '/'
+    jne .next
+    test r14d, r14d
+    jz .next
+    cmp byte [r12 + r14 - 1], '/'
+    je .next
+    mov rdi, r12
+    mov esi, r14d
+    mov rdx, rsp
+    call vfsStat
+    test eax, eax
+    jnz .next
+    cmp dword [rsp], 1
+    jne .next
+    mov eax, [rsp + 8]
+    mov ecx, [rsp + 12]
+    cmp ebx, ecx
+    jne .other
+    test eax, S_IXUSR
+    jz .deny
+    jmp .next
+.other:
+    test eax, S_IXOTH
+    jz .deny
+.next:
+    inc r14d
+    jmp .loop
+.ok:
+    xor eax, eax
+    jmp .out
+.deny:
+    mov rax, -EACCES
 .out:
     add rsp, 32
     pop r14
