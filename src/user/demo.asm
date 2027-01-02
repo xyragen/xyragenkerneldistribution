@@ -68,6 +68,7 @@ extern sprintf
 extern printf
 extern puts
 extern putchar
+extern pkgSelfTest
 
 bits 64
 default rel
@@ -2832,6 +2833,11 @@ start:
     test rax, rax
     js .failLib3
 
+    ; User-space package manager over the kernel file system calls.
+    call pkgSelfTest
+    test eax, eax
+    jnz .failPkg
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -2947,6 +2953,9 @@ start:
     jmp .exit
 .failLib3:
     mov edi, 38
+    jmp .exit
+.failPkg:
+    mov edi, 39
     jmp .exit
 .failFaultHandler:
     mov edi, 36
