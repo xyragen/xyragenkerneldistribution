@@ -65,10 +65,29 @@ global sched_yield
 global brk
 global sbrk
 global execve
+global sleep
+global malloc
+global free
+global calloc
+global realloc
+global opendir
+global readdir
+global closedir
+global snprintf
+global sprintf
+global printf
+global puts
+global putchar
 
 section .bss
 alignb 4
 errno: resd 1
+alignb 8
+mallocFree: resq 1
+
+section .rodata
+nullStr: db "(null)", 0
+newlineChar: db 10
 
 section .text
 
@@ -742,4 +761,832 @@ execve:
     pop r12
     pop rbx
     pop rbp
+    ret
+
+; unsigned int sleep(unsigned int seconds)
+; Sleeps for the requested number of seconds at 1000 ticks per second.
+; Returns 0 when the full delay completes, or the number of seconds left
+; when an unblocked pending signal interrupts the sleep.
+sleep:
+    push rbx
+    push r12
+    push r13
+    mov ebx, edi
+    test ebx, ebx
+    jnz .delay
+    call sched_yield
+    xor eax, eax
+    jmp .out
+.delay:
+    mov eax, ebx
+    imul rax, rax, XKD_TICKS_PER_SEC
+    mov rdi, rax
+    mov eax, SYS_SLEEP
+    int 0x80
+    test rax, rax
+    jns .ok
+    cmp eax, -EINTR
+    jne .err
+    mov eax, ebx
+    jmp .out
+.ok:
+    xor eax, eax
+    jmp .out
+.err:
+    neg eax
+    mov [rel errno], eax
+    mov rax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; void *malloc(size_t size)
+; First fit allocator over the sbrk heap. Each block starts with a 16 byte
+; header: total block size including the header, then the next free block.
+malloc:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov rax, rdi
+    test rax, rax
+    jnz .sizeOk
+    mov eax, 16
+.sizeOk:
+    mov r12, USER_HEAP_MAX - USER_HEAP_BASE - 16
+    cmp rax, r12
+    ja .fail
+    add rax, 15
+    and rax, -16
+    lea r12, [rax + 16]
+    lea rbx, [rel mallocFree]
+    mov r13, [rbx]
+.loop:
+    test r13, r13
+    jz .grow
+    mov r14, [r13]
+    cmp r14, r12
+    jb .next
+    mov rax, r14
+    sub rax, r12
+    cmp rax, 32
+    jb .whole
+    lea rdx, [r13 + r12]
+    mov [rdx], rax
+    mov rcx, [r13 + 8]
+    mov [rdx + 8], rcx
+    mov [r13], r12
+    mov [rbx], rdx
+    lea rax, [r13 + 16]
+    jmp .out
+.whole:
+    mov rcx, [r13 + 8]
+    mov [rbx], rcx
+    lea rax, [r13 + 16]
+    jmp .out
+.next:
+    lea rbx, [r13 + 8]
+    mov r13, [r13 + 8]
+    jmp .loop
+.grow:
+    mov rdi, r12
+    call sbrk
+    cmp rax, -1
+    je .fail
+    mov [rax], r12
+    mov qword [rax + 8], -1
+    add rax, 16
+    jmp .out
+.fail:
+    mov dword [rel errno], ENOMEM
+    xor eax, eax
+.out:
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; void free(void *ptr)
+; Inserts the block in address order and merges it with adjacent free blocks.
+free:
+    test rdi, rdi
+    jz .ret
+    push rbx
+    push r12
+    lea rbx, [rdi - 16]
+    lea r12, [rel mallocFree]
+.walk:
+    mov rax, [r12]
+    test rax, rax
+    jz .insert
+    cmp rax, rbx
+    ja .insert
+    lea r12, [rax + 8]
+    jmp .walk
+.insert:
+    mov [rbx + 8], rax
+    mov [r12], rbx
+    test rax, rax
+    jz .prev
+    mov rcx, [rbx]
+    lea rdx, [rbx + rcx]
+    cmp rdx, rax
+    jne .prev
+    mov rcx, [rax]
+    add [rbx], rcx
+    mov rcx, [rax + 8]
+    mov [rbx + 8], rcx
+.prev:
+    lea rdx, [rel mallocFree]
+    cmp r12, rdx
+    je .done
+    lea rdx, [r12 - 8]
+    mov rcx, [rdx]
+    lea r8, [rdx + rcx]
+    cmp r8, rbx
+    jne .done
+    mov rcx, [rbx]
+    add [rdx], rcx
+    mov rcx, [rbx + 8]
+    mov [rdx + 8], rcx
+.done:
+    pop r12
+    pop rbx
+.ret:
+    ret
+
+; void *calloc(size_t nmemb, size_t size)
+; Returns zeroed memory and rejects a size product that overflows.
+calloc:
+    push rbx
+    mov rax, rdi
+    mul rsi
+    test rdx, rdx
+    jnz .oom
+    mov rbx, rax
+    mov rdi, rax
+    call malloc
+    test rax, rax
+    jz .out
+    mov rdi, rax
+    xor esi, esi
+    mov rdx, rbx
+    call memset
+    jmp .out
+.oom:
+    mov dword [rel errno], ENOMEM
+    xor eax, eax
+.out:
+    pop rbx
+    ret
+
+; void *realloc(void *ptr, size_t size)
+; Allocates a new block, copies the smaller of the old and new sizes and
+; frees the old block. A failed grow leaves the old block valid.
+realloc:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    test rbx, rbx
+    jnz .have
+    mov rdi, r12
+    call malloc
+    jmp .out
+.have:
+    test r12, r12
+    jnz .grow
+    mov rdi, rbx
+    call free
+    xor eax, eax
+    jmp .out
+.grow:
+    mov r13, [rbx - 16]
+    sub r13, 16
+    mov rdi, r12
+    call malloc
+    test rax, rax
+    jz .out
+    mov rdi, rax
+    mov rsi, rbx
+    mov rdx, r12
+    cmp rdx, r13
+    jbe .copy
+    mov rdx, r13
+.copy:
+    call memcpy
+    mov r13, rax
+    mov rdi, rbx
+    call free
+    mov rax, r13
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; DIR *opendir(const char *path)
+; A directory stream holds a 64 byte path, the next entry index and one
+; 80 byte dirent with d_ino, d_type and a 64 byte name.
+opendir:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 32
+    mov rbx, rdi
+    test rbx, rbx
+    jz .inval
+    mov rdi, rbx
+    call strlen
+    mov r12, rax
+    cmp r12, XKD_PATH_MAX
+    ja .toolong
+    mov rdi, rbx
+    mov rsi, rsp
+    call stat
+    test rax, rax
+    jnz .fail
+    cmp dword [rsp], 1
+    jne .notdir
+    mov edi, 160
+    call malloc
+    test rax, rax
+    jz .fail
+    mov r13, rax
+    mov rdi, r13
+    xor esi, esi
+    mov edx, 160
+    call memset
+    mov rdi, r13
+    mov rsi, rbx
+    mov rdx, r12
+    call memcpy
+    mov rax, r13
+    jmp .out
+.inval:
+    mov dword [rel errno], EINVAL
+    xor eax, eax
+    jmp .out
+.toolong:
+    mov dword [rel errno], ENAMETOOLONG
+    xor eax, eax
+    jmp .out
+.notdir:
+    mov dword [rel errno], ENOTDIR
+    xor eax, eax
+    jmp .out
+.fail:
+    xor eax, eax
+.out:
+    add rsp, 32
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; struct dirent *readdir(DIR *dir)
+; Returns the next entry, or NULL at the end and on error (errno set).
+readdir:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 8
+    mov rbx, rdi
+    test rbx, rbx
+    jnz .ok
+    mov dword [rel errno], EINVAL
+    xor eax, eax
+    jmp .out
+.ok:
+    mov rdi, rbx
+    call strlen
+    mov r12, rax
+    mov r13, [rbx + 64]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    lea rcx, [rbx + 72 + 16]
+    mov r8d, XKD_PATH_MAX
+    mov eax, SYS_READDIR
+    int 0x80
+    test rax, rax
+    js .err
+    jz .end
+    inc r13
+    mov [rbx + 64], r13
+    mov byte [rbx + 72 + 16 + rax], 0
+    mov qword [rbx + 72], 0
+    mov byte [rbx + 72 + 8], 0
+    lea rax, [rbx + 72]
+    jmp .out
+.end:
+    xor eax, eax
+    jmp .out
+.err:
+    neg eax
+    mov [rel errno], eax
+    xor eax, eax
+.out:
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; int closedir(DIR *dir)
+closedir:
+    test rdi, rdi
+    jnz .ok
+    mov dword [rel errno], EINVAL
+    mov rax, -1
+    ret
+.ok:
+    sub rsp, 8
+    call free
+    xor eax, eax
+    add rsp, 8
+    ret
+
+; Internal printf core. rdi = output buffer, rsi = capacity, rdx = format,
+; rcx = saved variadic argument slots. Supports %% %c %s %d %i %u %x %X %p
+; with -, 0, width and the l, z and h length letters (ignored). Returns the
+; length the full output needs, not counting the terminating NUL.
+fmtCore:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 112
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    xor ebp, ebp
+    xor ebx, ebx
+.loop:
+    movzx eax, byte [r14]
+    test al, al
+    jz .done
+    inc r14
+    cmp al, '%'
+    jne .plain
+    xor r8d, r8d
+    xor r9d, r9d
+.flags:
+    movzx eax, byte [r14]
+    cmp al, '-'
+    jne .flagZero
+    or r8d, 1
+    inc r14
+    jmp .flags
+.flagZero:
+    cmp al, '0'
+    jne .flagSign
+    or r8d, 2
+    inc r14
+    jmp .flags
+.flagSign:
+    cmp al, '+'
+    je .flagSkip
+    cmp al, ' '
+    je .flagSkip
+    jmp .width
+.flagSkip:
+    inc r14
+    jmp .flags
+.width:
+    movzx eax, byte [r14]
+    sub eax, '0'
+    cmp eax, 9
+    ja .length
+    imul r9d, r9d, 10
+    add r9d, eax
+    cmp r9d, 255
+    jbe .widthNext
+    mov r9d, 255
+.widthNext:
+    inc r14
+    jmp .width
+.length:
+    movzx eax, byte [r14]
+    cmp al, 'l'
+    je .lengthSkip
+    cmp al, 'z'
+    je .lengthSkip
+    cmp al, 'h'
+    je .lengthSkip
+    jmp .spec
+.lengthSkip:
+    inc r14
+    jmp .length
+.spec:
+    movzx eax, byte [r14]
+    test al, al
+    jz .done
+    inc r14
+    cmp al, '%'
+    je .plain
+    cmp al, 'c'
+    je .specChar
+    cmp al, 's'
+    je .specStr
+    cmp al, 'd'
+    je .specDec
+    cmp al, 'i'
+    je .specDec
+    cmp al, 'u'
+    je .specUdec
+    cmp al, 'x'
+    je .specHex
+    cmp al, 'X'
+    je .specHexUpper
+    cmp al, 'p'
+    je .specPtr
+    push rax
+    mov al, '%'
+    call .emit
+    pop rax
+    call .emit
+    jmp .loop
+.plain:
+    call .emit
+    jmp .loop
+.emit:
+    cmp rbp, r13
+    jae .emitPast
+    mov [r12 + rbp], al
+.emitPast:
+    inc rbp
+    ret
+.emitDigits:
+    test r10, r10
+    jz .digitsDone
+    mov al, [rdi]
+    call .emit
+    inc rdi
+    dec r10
+    jmp .emitDigits
+.digitsDone:
+    ret
+.emitRep:
+    test rcx, rcx
+    jz .repDone
+.repLoop:
+    call .emit
+    dec rcx
+    jnz .repLoop
+.repDone:
+    ret
+; Fetch the next variadic argument into r10. r15 points at the argument
+; descriptor: register argument count, five register slots, stack pointer.
+.fetch:
+    mov rax, [r15]
+    cmp rbx, rax
+    jae .fetchStack
+    mov r10, [r15 + 8 + rbx * 8]
+    inc rbx
+    ret
+.fetchStack:
+    mov rax, rbx
+    sub rax, [r15]
+    mov r10, [r15 + 48]
+    mov r10, [r10 + rax * 8]
+    inc rbx
+    ret
+.specChar:
+    call .fetch
+    mov rcx, r9
+    cmp rcx, 1
+    jbe .charNoPad
+    dec rcx
+    test r8d, 1
+    jnz .charNoPad
+.charPad:
+    mov al, ' '
+    call .emit
+    dec rcx
+    jnz .charPad
+.charNoPad:
+    mov al, r10b
+    call .emit
+    test r8d, 1
+    jz .loop
+    mov rcx, r9
+    cmp rcx, 1
+    jbe .loop
+    dec rcx
+.charPad2:
+    mov al, ' '
+    call .emit
+    dec rcx
+    jnz .charPad2
+    jmp .loop
+.specStr:
+    call .fetch
+    test r10, r10
+    jnz .strOk
+    lea r10, [rel nullStr]
+.strOk:
+    mov rdi, r10
+    call strlen
+    mov r11, rax
+    mov rcx, r9
+    sub rcx, r11
+    jbe .strNoPad
+    test r8d, 1
+    jnz .strNoPad
+.strPad:
+    mov al, ' '
+    call .emit
+    dec rcx
+    jnz .strPad
+.strNoPad:
+    xor rcx, rcx
+.strCopy:
+    cmp rcx, r11
+    jae .strTail
+    mov al, [r10 + rcx]
+    call .emit
+    inc rcx
+    jmp .strCopy
+.strTail:
+    test r8d, 1
+    jz .loop
+    mov rcx, r9
+    sub rcx, r11
+    jbe .loop
+.strPad2:
+    mov al, ' '
+    call .emit
+    dec rcx
+    jnz .strPad2
+    jmp .loop
+.specDec:
+    call .fetch
+    xor esi, esi
+    test r10, r10
+    jns .decPos
+    neg r10
+    mov sil, '-'
+.decPos:
+    mov r11d, 10
+    jmp .number
+.specUdec:
+    call .fetch
+    xor esi, esi
+    mov r11d, 10
+    jmp .number
+.specHex:
+    call .fetch
+    xor esi, esi
+    mov r11d, 16
+    jmp .number
+.specHexUpper:
+    call .fetch
+    xor esi, esi
+    mov r11d, 16
+    or r8d, 4
+    jmp .number
+.specPtr:
+    call .fetch
+    xor esi, esi
+    mov r11d, 16
+    jmp .number
+.number:
+    lea rdi, [rsp + 96]
+    mov rax, r10
+    test rax, rax
+    jnz .numLoop
+    dec rdi
+    mov byte [rdi], '0'
+    jmp .numConverted
+.numLoop:
+    cmp r11d, 16
+    jne .numDec
+    mov rcx, rax
+    and ecx, 15
+    shr rax, 4
+    jmp .numDigit
+.numDec:
+    xor edx, edx
+    div r11
+    mov rcx, rdx
+.numDigit:
+    cmp ecx, 9
+    jbe .numDigitDec
+    add ecx, 'a' - 10
+    test r8d, 4
+    jz .numStore
+    sub ecx, 'a' - 'A'
+    jmp .numStore
+.numDigitDec:
+    add ecx, '0'
+.numStore:
+    dec rdi
+    mov [rdi], cl
+    test rax, rax
+    jnz .numLoop
+.numConverted:
+    lea rdx, [rsp + 96]
+    sub rdx, rdi
+    mov r10, rdx
+    xor r11d, r11d
+    test sil, sil
+    setnz r11b
+    add rdx, r11
+    xor ecx, ecx
+    cmp r9, rdx
+    jbe .numNoPad
+    mov rcx, r9
+    sub rcx, rdx
+.numNoPad:
+    test r8d, 1
+    jnz .numLeft
+    test r8d, 2
+    jz .numSpace
+    test sil, sil
+    jz .numZero
+    mov al, sil
+    call .emit
+.numZero:
+    mov al, '0'
+    call .emitRep
+    call .emitDigits
+    jmp .loop
+.numSpace:
+    mov al, ' '
+    call .emitRep
+    test sil, sil
+    jz .numSpaceDigits
+    mov al, sil
+    call .emit
+.numSpaceDigits:
+    call .emitDigits
+    jmp .loop
+.numLeft:
+    test sil, sil
+    jz .numLeftDigits
+    mov al, sil
+    call .emit
+.numLeftDigits:
+    call .emitDigits
+    mov al, ' '
+    call .emitRep
+    jmp .loop
+.done:
+    test r13, r13
+    jz .retCount
+    mov rax, rbp
+    cmp rax, r13
+    jb .term
+    lea rax, [r13 - 1]
+.term:
+    mov byte [r12 + rax], 0
+.retCount:
+    mov rax, rbp
+    add rsp, 112
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; int snprintf(char *buf, size_t size, const char *fmt, ...)
+snprintf:
+    sub rsp, 72
+    mov qword [rsp], 3
+    mov [rsp + 8], rcx
+    mov [rsp + 16], r8
+    mov [rsp + 24], r9
+    mov qword [rsp + 32], 0
+    mov qword [rsp + 40], 0
+    lea rax, [rsp + 80]
+    mov [rsp + 48], rax
+    mov rcx, rsp
+    call fmtCore
+    add rsp, 72
+    ret
+
+; int sprintf(char *buf, const char *fmt, ...)
+sprintf:
+    sub rsp, 72
+    mov qword [rsp], 4
+    mov [rsp + 8], rdx
+    mov [rsp + 16], rcx
+    mov [rsp + 24], r8
+    mov [rsp + 32], r9
+    mov qword [rsp + 40], 0
+    lea rax, [rsp + 80]
+    mov [rsp + 48], rax
+    mov rdx, rsi
+    mov rsi, 0x7fffffff
+    mov rcx, rsp
+    call fmtCore
+    add rsp, 72
+    ret
+
+; int printf(const char *fmt, ...)
+; Formats into a 1024 byte stack buffer and writes it to descriptor 1.
+printf:
+    sub rsp, 1096
+    mov qword [rsp], 5
+    mov [rsp + 8], rsi
+    mov [rsp + 16], rdx
+    mov [rsp + 24], rcx
+    mov [rsp + 32], r8
+    mov [rsp + 40], r9
+    lea rax, [rsp + 1104]
+    mov [rsp + 48], rax
+    mov rdx, rdi
+    lea rdi, [rsp + 64]
+    mov esi, 1024
+    mov rcx, rsp
+    call fmtCore
+    mov [rsp + 1088], rax
+    mov rdx, rax
+    cmp rdx, 1023
+    jbe .lenOk
+    mov edx, 1023
+.lenOk:
+    mov edi, 1
+    lea rsi, [rsp + 64]
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    test rax, rax
+    js .err
+    mov rax, [rsp + 1088]
+    add rsp, 1096
+    ret
+.err:
+    neg eax
+    mov [rel errno], eax
+    mov rax, -1
+    add rsp, 1096
+    ret
+
+; int puts(const char *s)
+puts:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    call strlen
+    mov r12, rax
+    mov edi, 1
+    mov rsi, rbx
+    mov rdx, r12
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    test rax, rax
+    js .err
+    lea rsi, [rel newlineChar]
+    mov edi, 1
+    mov edx, 1
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    test rax, rax
+    js .err
+    xor eax, eax
+    jmp .out
+.err:
+    neg eax
+    mov [rel errno], eax
+    mov rax, -1
+.out:
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; int putchar(int c)
+putchar:
+    sub rsp, 24
+    mov [rsp], dil
+    mov edi, 1
+    mov rsi, rsp
+    mov edx, 1
+    mov eax, SYS_WRITE_FD
+    int 0x80
+    test rax, rax
+    js .err
+    movzx eax, byte [rsp]
+    add rsp, 24
+    ret
+.err:
+    neg eax
+    mov [rel errno], eax
+    mov rax, -1
+    add rsp, 24
     ret
