@@ -31,6 +31,10 @@ global procCopySession
 global procGetPpid
 global procGetSid
 global procSetSid
+global ofdAlloc
+global ofdRef
+global ofdRelease
+global ofdPtr
 
 extern userSpaceDestroy
 extern userTestStatus
@@ -44,12 +48,14 @@ extern userCopyToUser
 section .bss
 alignb 16
 processes: resb MAX_PROCESSES * PROC_SIZE
+alignb 16
+ofdTable: resb MAX_OFDS * OFD_SIZE
 alignb 4
 nextProcPid: resd 1
 
 section .text
 
-; procInit(): clears the process table and resets the pid counter.
+; procInit(): clears the process table, open file descriptions and pid counter.
 procInit:
     push rdi
     push rcx
@@ -58,10 +64,75 @@ procInit:
     xor eax, eax
     mov ecx, (MAX_PROCESSES * PROC_SIZE) / 8
     rep stosq
+    lea rdi, [rel ofdTable]
+    mov ecx, (MAX_OFDS * OFD_SIZE) / 8
+    rep stosq
     mov dword [rel nextProcPid], 1
     pop rax
     pop rcx
     pop rdi
+    ret
+
+; ofdAlloc() -> eax = open file description index, or -1 when full. The new
+; description starts at offset 0 with one reference.
+ofdAlloc:
+    lea rax, [rel ofdTable]
+    xor ecx, ecx
+.loop:
+    cmp ecx, MAX_OFDS
+    jae .full
+    cmp dword [rax + OFD_REFS], 0
+    je .found
+    add rax, OFD_SIZE
+    inc ecx
+    jmp .loop
+.found:
+    mov dword [rax + OFD_OFFSET], 0
+    mov dword [rax + OFD_REFS], 1
+    mov eax, ecx
+    ret
+.full:
+    mov eax, -1
+    ret
+
+; ofdPtr(edi = index) -> rax = description pointer, or 0 for a bad index.
+ofdPtr:
+    cmp edi, MAX_OFDS
+    jae .bad
+    lea rax, [rel ofdTable]
+    mov ecx, edi
+    lea rax, [rax + rcx * OFD_SIZE]
+    ret
+.bad:
+    xor eax, eax
+    ret
+
+; ofdRef(edi = index): adds a reference to an open file description.
+ofdRef:
+    cmp edi, MAX_OFDS
+    jae .done
+    mov ecx, edi
+    lea rax, [rel ofdTable]
+    lea rax, [rax + rcx * OFD_SIZE]
+    inc dword [rax + OFD_REFS]
+.done:
+    ret
+
+; ofdRelease(edi = index): drops a reference and frees the slot at zero.
+ofdRelease:
+    cmp edi, MAX_OFDS
+    jae .done
+    mov ecx, edi
+    lea rax, [rel ofdTable]
+    lea rax, [rax + rcx * OFD_SIZE]
+    mov edx, [rax + OFD_REFS]
+    test edx, edx
+    jz .done
+    dec edx
+    mov [rax + OFD_REFS], edx
+    jnz .done
+    mov dword [rax + OFD_OFFSET], 0
+.done:
     ret
 
 ; procGet(rdi = pid) -> rax = process pointer or 0.
@@ -111,6 +182,36 @@ procCreate:
     xor eax, eax
     mov ecx, (PROC_FD_COUNT * PROC_FD_SIZE) / 8
     rep stosq
+    ; Standard descriptors 0, 1 and 2 start as console ends with their own
+    ; open file descriptions.
+    call ofdAlloc
+    test eax, eax
+    js .fail
+    mov [rbx + PROC_FDS + 4], eax
+    mov dword [rbx + PROC_FDS], FD_SPECIAL | FD_CONSOLE | 0
+    call ofdAlloc
+    test eax, eax
+    js .fdFail1
+    mov [rbx + PROC_FDS + PROC_FD_SIZE + 4], eax
+    mov dword [rbx + PROC_FDS + PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
+    call ofdAlloc
+    test eax, eax
+    js .fdFail2
+    mov [rbx + PROC_FDS + 2 * PROC_FD_SIZE + 4], eax
+    mov dword [rbx + PROC_FDS + 2 * PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
+    jmp .fdsReady
+.fdFail2:
+    mov dword [rbx + PROC_FDS + PROC_FD_SIZE], 0
+    mov edi, [rbx + PROC_FDS + PROC_FD_SIZE + 4]
+    call ofdRelease
+    mov dword [rbx + PROC_FDS + PROC_FD_SIZE + 4], 0
+.fdFail1:
+    mov dword [rbx + PROC_FDS], 0
+    mov edi, [rbx + PROC_FDS + 4]
+    call ofdRelease
+    mov dword [rbx + PROC_FDS + 4], 0
+    jmp .fail
+.fdsReady:
     mov eax, [rel nextProcPid]
     lea edx, [eax + 1]
     mov [rel nextProcPid], edx
@@ -125,10 +226,6 @@ procCreate:
     mov rcx, USER_HEAP_BASE
     mov [rbx + PROC_BREAK], rcx
     mov [rbx + PROC_PGID], eax
-    ; Standard descriptors 0, 1 and 2 start as console ends.
-    mov dword [rbx + PROC_FDS], FD_SPECIAL | FD_CONSOLE | 0
-    mov dword [rbx + PROC_FDS + PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
-    mov dword [rbx + PROC_FDS + 2 * PROC_FD_SIZE], FD_SPECIAL | FD_CONSOLE | 1
     mov dword [rbx + PROC_SID], eax
     mov dword [rbx + PROC_CWDLEN], 0
     mov qword [rbx + PROC_CWD], 0
@@ -163,13 +260,19 @@ procCreate:
     pop rbx
     ret
 
-; procRemove(rdi = pid): frees the table slot without touching the root.
+; procRemove(rdi = pid): releases the descriptors and frees the table slot
+; without touching the root.
 procRemove:
+    push r12
+    mov r12d, edi
+    call procClosePipes
+    mov edi, r12d
     call procGet
     test rax, rax
     jz .done
     mov dword [rax + PROC_STATE], PROC_STATE_FREE
 .done:
+    pop r12
     ret
 
 ; procExit(rdi = pid, esi = status): marks the process a zombie with the
@@ -323,12 +426,14 @@ procDeliverSignal:
     pop rbx
     ret
 
-; procClosePipes(rdi = pid): releases the pipe descriptors held by the
-; process and clears those descriptor slots.
+; procClosePipes(rdi = pid): releases every descriptor held by the process,
+; including pipe ends and open file descriptions, and clears the slots.
 procClosePipes:
     push rbx
     push r12
     push r13
+    push r14
+    push r15
     mov r12d, edi
     call procGet
     test rax, rax
@@ -341,24 +446,34 @@ procClosePipes:
     mov eax, r13d
     imul eax, eax, PROC_FD_SIZE
     lea rcx, [rbx + rax + PROC_FDS]
-    mov eax, [rcx]
-    test eax, FD_SPECIAL | FD_PIPE
-    cmp eax, FD_SPECIAL | FD_PIPE
-    jb .next
-    mov edi, eax
-    and edi, FD_KIND_MASK
+    mov r14d, [rcx]
+    mov r15d, [rcx + 4]
+    test r14d, r14d
+    jz .next
+    mov dword [rcx], 0
+    mov dword [rcx + 4], 0
+    mov byte [rbx + PROC_FDFLAGS + r13], 0
+    mov edi, r15d
+    call ofdRelease
+    mov eax, r14d
+    mov edx, eax
+    and edx, FD_SPECIAL | FD_PIPE
+    cmp edx, FD_SPECIAL | FD_PIPE
+    jne .next
     xor esi, esi
-    test eax, FD_PIPE_WRITE
+    test r14d, FD_PIPE_WRITE
     jz .release
     mov esi, 1
 .release:
-    mov dword [rcx], 0
-    mov dword [rcx + 4], 0
+    mov edi, r14d
+    and edi, FD_KIND_MASK
     call pipeRelease
 .next:
     inc r13d
     jmp .loop
 .out:
+    pop r15
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -411,7 +526,8 @@ procWait:
     ret
 
 ; procCopyFds(rdi = parent pid, rsi = child pid) -> eax = 0 ok, -1 bad
-; pid. Copies the open file table of the parent into the child.
+; pid. Copies the open file table of the parent into the child and shares
+; each open file description and pipe end.
 procCopyFds:
     push rbx
     push r12
@@ -428,6 +544,18 @@ procCopyFds:
     call procGet
     test rax, rax
     jz .bad
+    ; Release the descriptors the child already holds before replacing them.
+    mov edi, r13d
+    call procClosePipes
+    mov edi, r12d
+    call procGet
+    test rax, rax
+    jz .bad
+    mov rbx, rax
+    mov edi, r13d
+    call procGet
+    test rax, rax
+    jz .bad
     lea rsi, [rbx + PROC_FDS]
     lea rdi, [rax + PROC_FDS]
     mov ecx, PROC_FD_COUNT
@@ -435,26 +563,31 @@ procCopyFds:
     rep movsq
     mov rdx, [rbx + PROC_FDFLAGS]
     mov [rax + PROC_FDFLAGS], rdx
-    ; Each inherited pipe end adds a reference to its pipe.
+    ; Each inherited descriptor shares its open file description and each
+    ; inherited pipe end adds a reference to its pipe.
     xor r14d, r14d
 .refLoop:
     cmp r14d, PROC_FD_COUNT
     jae .ok
     mov eax, r14d
     imul eax, eax, PROC_FD_SIZE
-    lea rcx, [rbx + rax + PROC_FDS]
-    mov eax, [rcx]
+    mov r15d, [rbx + rax + PROC_FDS]
+    test r15d, r15d
+    jz .refNext
+    mov edi, [rbx + rax + PROC_FDS + 4]
+    call ofdRef
+    mov eax, r15d
     mov edx, eax
     and edx, FD_SPECIAL | FD_PIPE
     cmp edx, FD_SPECIAL | FD_PIPE
     jne .refNext
-    mov edi, eax
-    and edi, FD_KIND_MASK
     xor esi, esi
-    test eax, FD_PIPE_WRITE
+    test r15d, FD_PIPE_WRITE
     jz .refCall
     mov esi, 1
 .refCall:
+    mov edi, r15d
+    and edi, FD_KIND_MASK
     call pipeRef
 .refNext:
     inc r14d
