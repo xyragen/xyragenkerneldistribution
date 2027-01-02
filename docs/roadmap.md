@@ -92,7 +92,7 @@ Done: directory permission checks. Path resolution checks the execute bit of eve
 
 Done: a user space C ABI wrapper library in src/user/libxkd.asm with libxkd.inc. Wrappers follow the System V AMD64 calling convention for string and memory helpers, write, read, open with POSIX flag mapping to kernel flags, close, getpid, fork, waitpid, _exit, pipe, dup2, kill, sigaction, sigprocmask, unlink, mkdir, chdir, getcwd, stat, umask and lseek. Negative kernel results set the global errno and return -1. The ring 3 demo links the library and exercises the wrappers.
 
-Remaining: complete libc coverage and an external POSIX conformance test suite. Known limits: dup shares the descriptor offset by copy rather than a shared open file description, and operations directly in the root directory skip the parent directory write check.
+Remaining: complete libc coverage and an external POSIX conformance test suite. Known limit: dup shares the descriptor offset by copy rather than a shared open file description.
 
 ## Phase 9: networking (planned)
 
