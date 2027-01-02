@@ -1729,6 +1729,155 @@ start:
     cmp rax, -EBADF
     jne .failAccess
 
+    ; Signal dispositions, blocked mask, pending delivery and sigreturn.
+    xor eax, eax
+    mov [rel sigReceived], rax
+    lea rdi, [rel sigAct]
+    lea rax, [rel sigHandler]
+    mov [rdi], rax
+    lea rax, [rel sigRestorer]
+    mov [rdi + 8], rax
+    mov edi, 10
+    lea rsi, [rel sigAct]
+    lea rdx, [rel sigOld]
+    mov eax, SYS_SIGACTION
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    cmp qword [rel sigOld], 0
+    jne .failSignal
+    ; SIGKILL cannot be caught and bad signal numbers are rejected.
+    mov edi, 9
+    lea rsi, [rel sigAct]
+    xor edx, edx
+    mov eax, SYS_SIGACTION
+    int 0x80
+    cmp rax, -EINVAL
+    jne .failSignal
+    xor edi, edi
+    lea rsi, [rel sigAct]
+    xor edx, edx
+    mov eax, SYS_SIGACTION
+    int 0x80
+    cmp rax, -EINVAL
+    jne .failSignal
+    mov edi, 32
+    lea rsi, [rel sigAct]
+    xor edx, edx
+    mov eax, SYS_SIGACTION
+    int 0x80
+    cmp rax, -EINVAL
+    jne .failSignal
+    ; Block SIGUSR1 and send it to self: the handler must stay pending.
+    lea rdi, [rel sigSet]
+    mov qword [rdi], 1 << 9
+    mov edi, 1
+    lea rsi, [rel sigSet]
+    lea rdx, [rel sigOldSet]
+    mov eax, SYS_SIGMASK
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    cmp qword [rel sigOldSet], 0
+    jne .failSignal
+    mov eax, SYS_GETPID
+    int 0x80
+    mov rdi, rax
+    mov esi, 10
+    mov eax, SYS_KILL
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    cmp qword [rel sigReceived], 0
+    jne .failSignal
+    ; Unblocking delivers the pending signal and sigreturn resumes here.
+    mov edi, 2
+    lea rsi, [rel sigSet]
+    xor edx, edx
+    mov eax, SYS_SIGMASK
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    cmp qword [rel sigReceived], 10
+    jne .failSignal
+    ; The old mask restored by sigreturn must have no blocked bits.
+    lea rdi, [rel sigSet]
+    mov qword [rdi], 0
+    mov edi, 1
+    lea rsi, [rel sigSet]
+    lea rdx, [rel sigOldSet]
+    mov eax, SYS_SIGMASK
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    cmp qword [rel sigOldSet], 0
+    jne .failSignal
+    ; SIG_IGN ignores SIGTERM.
+    lea rdi, [rel sigAct]
+    mov qword [rdi], 1
+    mov qword [rdi + 8], 0
+    mov edi, 15
+    lea rsi, [rel sigAct]
+    lea rdx, [rel sigOld]
+    mov eax, SYS_SIGACTION
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    cmp qword [rel sigOld], 0
+    jne .failSignal
+    mov eax, SYS_GETPID
+    int 0x80
+    mov rdi, rax
+    mov esi, 15
+    mov eax, SYS_KILL
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    mov edi, 15
+    xor esi, esi
+    lea rdx, [rel sigOld]
+    mov eax, SYS_SIGACTION
+    int 0x80
+    test rax, rax
+    jnz .failSignal
+    cmp qword [rel sigOld], 1
+    jne .failSignal
+    ; A child with SIGTERM reset to default dies from signal 15.
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failSignal
+    jnz .sigDefParent
+    lea rdi, [rel sigAct]
+    mov qword [rdi], 0
+    mov qword [rdi + 8], 0
+    mov edi, 15
+    lea rsi, [rel sigAct]
+    xor edx, edx
+    mov eax, SYS_SIGACTION
+    int 0x80
+    test rax, rax
+    jnz .sigDefBad
+    mov eax, SYS_GETPID
+    int 0x80
+    mov rdi, rax
+    mov esi, 15
+    mov eax, SYS_KILL
+    int 0x80
+    mov edi, 63
+    mov eax, SYS_EXIT
+    int 0x80
+.sigDefBad:
+    mov edi, 62
+    mov eax, SYS_EXIT
+    int 0x80
+.sigDefParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 15
+    jne .failSignal
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -1826,10 +1975,21 @@ start:
     jmp .exit
 .failAccess:
     mov edi, 31
+    jmp .exit
+.failSignal:
+    mov edi, 32
 .exit:
     mov eax, SYS_EXIT
     int 0x80
     jmp .hang
+
+sigHandler:
+    mov [rel sigReceived], rdi
+    ret
+sigRestorer:
+    mov eax, SYS_SIGRETURN
+    int 0x80
+    jmp sigRestorer
 
 section .rodata
 msgHello: db "user: hello from ring 3", 10
@@ -1912,3 +2072,8 @@ inheritBuf: resb 8
 statBuf: resb 24
 execArgBlock: resb 48
 execEnvBlock: resb 24
+sigReceived: resq 1
+sigAct: resb 16
+sigOld: resb 16
+sigSet: resb 8
+sigOldSet: resb 8
