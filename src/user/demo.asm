@@ -55,6 +55,19 @@ extern sched_yield
 extern brk
 extern sbrk
 extern execve
+extern sleep
+extern malloc
+extern free
+extern calloc
+extern realloc
+extern opendir
+extern readdir
+extern closedir
+extern snprintf
+extern sprintf
+extern printf
+extern puts
+extern putchar
 
 bits 64
 default rel
@@ -2612,6 +2625,213 @@ start:
     cmp dword [rel libStatus], 54 << 8
     jne .failLib2
 
+    ; sleep in seconds at 1000 ticks per second.
+    mov eax, SYS_GETTICKS
+    int 0x80
+    mov r14, rax
+    mov edi, 1
+    call sleep
+    test rax, rax
+    jnz .failLib3
+    mov eax, SYS_GETTICKS
+    int 0x80
+    sub rax, r14
+    cmp rax, 900
+    jb .failLib3
+    xor edi, edi
+    call sleep
+    test rax, rax
+    jnz .failLib3
+
+    ; malloc, realloc, calloc and free on the sbrk heap.
+    mov rdi, USER_HEAP_BASE
+    call brk
+    test rax, rax
+    jnz .failLib3
+    mov edi, 64
+    call malloc
+    test rax, rax
+    jz .failLib3
+    mov r14, rax
+    mov rdi, r14
+    mov esi, 'A'
+    mov edx, 64
+    call memset
+    mov rdi, r14
+    mov esi, 128
+    call realloc
+    test rax, rax
+    jz .failLib3
+    cmp byte [rax], 'A'
+    jne .failLib3
+    cmp byte [rax + 63], 'A'
+    jne .failLib3
+    mov r14, rax
+    mov rdi, r14
+    call free
+    mov edi, 4
+    mov esi, 32
+    call calloc
+    test rax, rax
+    jz .failLib3
+    cmp qword [rax], 0
+    jne .failLib3
+    cmp byte [rax + 127], 0
+    jne .failLib3
+    mov rdi, rax
+    call free
+    xor edi, edi
+    call free
+    mov edi, 0x10000
+    call malloc
+    test rax, rax
+    jnz .failLib3
+    cmp dword [rel errno], ENOMEM
+    jne .failLib3
+
+    ; directory stream API.
+    lea rdi, [rel libDir]
+    call strlen
+    mov rsi, rax
+    lea rdi, [rel libDir]
+    mov edx, 0x1ff
+    mov eax, SYS_MKDIR
+    int 0x80
+    test rax, rax
+    jnz .failLib3
+    lea rdi, [rel libDirA]
+    mov esi, XKD_O_WRONLY | XKD_O_CREAT
+    xor edx, edx
+    call open
+    test rax, rax
+    js .failLib3
+    mov rdi, rax
+    call close
+    lea rdi, [rel libDirB]
+    mov esi, XKD_O_WRONLY | XKD_O_CREAT
+    xor edx, edx
+    call open
+    test rax, rax
+    js .failLib3
+    mov rdi, rax
+    call close
+    lea rdi, [rel libDirA]
+    call opendir
+    test rax, rax
+    jnz .failLib3
+    cmp dword [rel errno], ENOTDIR
+    jne .failLib3
+    lea rdi, [rel libMissing]
+    call opendir
+    test rax, rax
+    jnz .failLib3
+    cmp dword [rel errno], ENOENT
+    jne .failLib3
+    lea rdi, [rel libDir]
+    call opendir
+    test rax, rax
+    jz .failLib3
+    mov r14, rax
+    mov rdi, r14
+    call readdir
+    test rax, rax
+    jz .failLib3
+    movzx r15d, byte [rax + 16]
+    cmp byte [rax + 17], 0
+    jne .failLib3
+    mov rdi, r14
+    call readdir
+    test rax, rax
+    jz .failLib3
+    cmp byte [rax + 17], 0
+    jne .failLib3
+    movzx ecx, byte [rax + 16]
+    cmp ecx, r15d
+    je .failLib3
+    mov rdi, r14
+    call readdir
+    test rax, rax
+    jnz .failLib3
+    mov rdi, r14
+    call closedir
+    test rax, rax
+    jnz .failLib3
+    lea rdi, [rel libDirA]
+    call unlink
+    test rax, rax
+    jnz .failLib3
+    lea rdi, [rel libDirB]
+    call unlink
+    test rax, rax
+    jnz .failLib3
+    lea rdi, [rel libDir]
+    call unlink
+    test rax, rax
+    jnz .failLib3
+
+    ; printf family.
+    lea rdi, [rel libFmtBuf]
+    mov esi, 128
+    lea rdx, [rel libFmt]
+    lea rcx, [rel libStr]
+    mov r8d, 'Z'
+    mov r9, -42
+    push qword 0x2a
+    push qword 7
+    xor eax, eax
+    call snprintf
+    add rsp, 16
+    cmp rax, 18
+    jne .failLib3
+    lea rdi, [rel libFmtBuf]
+    lea rsi, [rel libFmtExpect]
+    call strcmp
+    test eax, eax
+    jnz .failLib3
+    lea rdi, [rel libFmtBuf]
+    mov esi, 4
+    lea rdx, [rel libFmtStr]
+    lea rcx, [rel libMoveSrc]
+    xor eax, eax
+    call snprintf
+    cmp rax, 6
+    jne .failLib3
+    cmp byte [rel libFmtBuf + 3], 0
+    jne .failLib3
+    lea rdi, [rel libFmtBuf]
+    lea rsi, [rel libAbc]
+    call strcmp
+    test eax, eax
+    jnz .failLib3
+    lea rdi, [rel libFmtBuf]
+    lea rsi, [rel libFmtSprint]
+    mov edx, 12
+    lea rcx, [rel libAbc]
+    xor eax, eax
+    call sprintf
+    cmp rax, 6
+    jne .failLib3
+    lea rdi, [rel libFmtBuf]
+    lea rsi, [rel libFmtSprintExp]
+    call strcmp
+    test eax, eax
+    jnz .failLib3
+    lea rdi, [rel libFmtPrint]
+    mov esi, 7
+    lea rdx, [rel libStr]
+    xor eax, eax
+    call printf
+    test rax, rax
+    jle .failLib3
+    mov edi, '!'
+    call putchar
+    cmp rax, '!'
+    jne .failLib3
+    lea rdi, [rel libPuts]
+    call puts
+    test rax, rax
+    js .failLib3
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -2725,6 +2945,9 @@ start:
 .failLib2:
     mov edi, 37
     jmp .exit
+.failLib3:
+    mov edi, 38
+    jmp .exit
 .failFaultHandler:
     mov edi, 36
 .exit:
@@ -2804,6 +3027,17 @@ libExecPath: db "exec.elf", 0
 libMissing: db "missing.elf", 0
 libExecArg: db "hello", 0
 libExecEnv: db "XKD=1", 0
+libDir: db "libdir", 0
+libDirA: db "libdir/a", 0
+libDirB: db "libdir/b", 0
+libFmt: db "%s %c %d %05u %x", 0
+libFmtExpect: db "xkd Z -42 00007 2a", 0
+libFmtStr: db "%s", 0
+libFmtSprint: db "%d-%s", 0
+libFmtSprintExp: db "12-abc", 0
+libFmtPrint: db "user: printf %d %s", 10, 0
+libPuts: db "user: puts ok", 0
+libAbc: db "abc", 0
 nestedData: db "nested file"
 nestedDataEnd:
 listDir: db "ldir"
@@ -2851,3 +3085,4 @@ libTime: resq 1
 libStat: resb 24
 libArgv: resq 3
 libEnvp: resq 2
+libFmtBuf: resb 160
