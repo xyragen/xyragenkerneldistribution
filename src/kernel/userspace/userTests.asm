@@ -39,6 +39,8 @@ extern procCopyPgid
 extern procGet
 extern procRemove
 extern procInit
+extern ofdAlloc
+extern ofdPtr
 extern privacyCheck
 extern pipeInit
 extern pipeCreate
@@ -349,15 +351,23 @@ runUserTests:
     test eax, eax
     js .inheritFail
     mov r13d, eax
+    call ofdAlloc
+    test eax, eax
+    js .inheritFail
+    mov r14d, eax
+    call ofdAlloc
+    test eax, eax
+    js .inheritFail
+    mov r15d, eax
     mov edi, r12d
     call procGet
     test rax, rax
     jz .inheritFail
     mov rbx, rax
-    mov dword [rbx + PROC_FDS], 3
-    mov dword [rbx + PROC_FDS + 4], 7
+    mov dword [rbx + PROC_FDS + 3 * PROC_FD_SIZE], 3
+    mov [rbx + PROC_FDS + 3 * PROC_FD_SIZE + 4], r14d
     mov dword [rbx + PROC_FDS + 5 * PROC_FD_SIZE], 2
-    mov dword [rbx + PROC_FDS + 5 * PROC_FD_SIZE + 4], 9
+    mov [rbx + PROC_FDS + 5 * PROC_FD_SIZE + 4], r15d
     mov edi, r12d
     mov esi, r13d
     call procCopyFds
@@ -368,16 +378,32 @@ runUserTests:
     test rax, rax
     jz .inheritFail
     mov rcx, rax
-    cmp dword [rcx + PROC_FDS], 3
+    cmp dword [rcx + PROC_FDS + 3 * PROC_FD_SIZE], 3
     jne .inheritFail
-    cmp dword [rcx + PROC_FDS + 4], 7
+    cmp dword [rcx + PROC_FDS + 3 * PROC_FD_SIZE + 4], r14d
     jne .inheritFail
     cmp dword [rcx + PROC_FDS + 5 * PROC_FD_SIZE], 2
     jne .inheritFail
-    cmp dword [rcx + PROC_FDS + 5 * PROC_FD_SIZE + 4], 9
+    cmp dword [rcx + PROC_FDS + 5 * PROC_FD_SIZE + 4], r15d
     jne .inheritFail
-    mov dword [rbx + PROC_FDS + 4], 99
-    cmp dword [rcx + PROC_FDS + 4], 7
+    ; Inherited descriptors share one open file description and its offset.
+    mov edi, r14d
+    call ofdPtr
+    test rax, rax
+    jz .inheritFail
+    cmp dword [rax + OFD_REFS], 2
+    jne .inheritFail
+    mov dword [rax + OFD_OFFSET], 99
+    mov edi, r13d
+    call procGet
+    test rax, rax
+    jz .inheritFail
+    mov rbx, rax
+    mov edi, [rbx + PROC_FDS + 3 * PROC_FD_SIZE + 4]
+    call ofdPtr
+    test rax, rax
+    jz .inheritFail
+    cmp dword [rax + OFD_OFFSET], 99
     jne .inheritFail
     mov edi, 0x12345
     mov esi, r13d
