@@ -11,6 +11,7 @@ image="${XKD_IMAGE:-build/xkd.img}"
 nvme="${XKD_NVME_IMAGE:-build/nvme.img}"
 log="build/test-${mode}.log"
 qemu="${QEMU:-qemu-system-x86_64}"
+accel="${QEMU_ACCEL:-auto}"
 ovmf_code="${OVMF_CODE:-}"
 ovmf_vars="${OVMF_VARS:-}"
 if [ -z "$ovmf_code" ]; then
@@ -24,6 +25,19 @@ if [ -z "$ovmf_code" ]; then
     done
 fi
 
+if [ "$accel" = "auto" ]; then
+    if [ -r /dev/kvm ] && [ -w /dev/kvm ] \
+            && "$qemu" -accel help 2>/dev/null | grep -qx kvm; then
+        accel=kvm
+    else
+        accel=tcg
+    fi
+fi
+if [ "$accel" != "kvm" ] && [ "$accel" != "tcg" ]; then
+    echo "usage: QEMU_ACCEL must be auto, kvm or tcg" >&2
+    exit 2
+fi
+
 if [ ! -f "$nvme" ]; then
     python3 tools/buildImage.py nvme --out "$nvme" >/dev/null || exit 1
 fi
@@ -32,6 +46,10 @@ common=(-machine q35 -m 256M -display none -serial stdio -no-reboot
         -device isa-debug-exit,iobase=0x501,iosize=0x04
         -drive file="$nvme",format=raw,if=none,id=xkdnvme
         -device nvme,drive=xkdnvme,serial=XKDNVME)
+if [ "$accel" = "kvm" ]; then
+    common+=(-accel kvm -cpu host)
+fi
+echo "test ${mode}: accel ${accel}"
 
 if [ "$mode" = "bios" ]; then
     timeout 25 "$qemu" "${common[@]}" \
