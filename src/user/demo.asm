@@ -1979,6 +1979,19 @@ start:
     mov rdi, rax
     mov eax, SYS_CLOSE
     int 0x80
+    lea rdi, [rel travNew]
+    mov esi, travNewEnd - travNew
+    mov edx, 1 | 2 | 0x100
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -EACCES
+    jne .travAllowBad
+    lea rdi, [rel travFile]
+    mov esi, travFileEnd - travFile
+    mov eax, SYS_UNLINK
+    int 0x80
+    cmp rax, -EACCES
+    jne .travAllowBad
     mov edi, 57
     mov eax, SYS_EXIT
     int 0x80
@@ -2329,6 +2342,8 @@ travDir: db "trav"
 travDirEnd:
 travFile: db "trav/f"
 travFileEnd:
+travNew: db "trav/new"
+travNewEnd:
 libMsg: db "user: libc abi ok", 10
 libMsgEnd:
 libStr: db "xkd", 0
