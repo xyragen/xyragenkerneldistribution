@@ -1334,7 +1334,7 @@ start:
     mov eax, SYS_UNLINK
     int 0x80
 
-    ; A forked child inherits open file descriptors with a private offset.
+    ; A forked child inherits open file descriptors that share one offset.
     lea rdi, [rel fileName]
     mov esi, fileNameEnd - fileName
     xor edx, edx
@@ -1379,9 +1379,9 @@ start:
     int 0x80
     cmp rax, 4
     jne .failInherit
-    cmp byte [rel inheritBuf], 'h'
+    cmp byte [rel inheritBuf], 'o'
     jne .failInherit
-    cmp byte [rel inheritBuf + 3], 'l'
+    cmp byte [rel inheritBuf + 3], 'a'
     jne .failInherit
     mov rdi, r15
     mov eax, SYS_CLOSE
@@ -1632,6 +1632,22 @@ start:
     int 0x80
     cmp rax, 3
     jne .failAccess
+    ; dup reads and seeks through one shared open file offset.
+    mov rdi, r15
+    mov esi, 1
+    mov eax, SYS_SEEK
+    int 0x80
+    cmp rax, 1
+    jne .failAccess
+    mov rdi, r14
+    lea rsi, [rel fileBuf]
+    mov edx, 1
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 1
+    jne .failAccess
+    cmp byte [rel fileBuf], 'b'
+    jne .failAccess
     mov rdi, r14
     lea rsi, [rel accData]
     mov edx, 3
@@ -1640,6 +1656,55 @@ start:
     cmp rax, -EBADF
     jne .failAccess
     mov rdi, r14
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov rdi, r15
+    mov eax, SYS_CLOSE
+    int 0x80
+    ; dup2 shares the same open file offset with the target descriptor.
+    lea rdi, [rel accName]
+    mov esi, accNameEnd - accName
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failAccess
+    mov r15, rax
+    mov rdi, r15
+    xor esi, esi
+    mov eax, SYS_SEEK
+    int 0x80
+    test rax, rax
+    jnz .failAccess
+    mov rdi, r15
+    mov esi, 6
+    mov eax, SYS_DUP2
+    int 0x80
+    cmp rax, 6
+    jne .failAccess
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 2
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 2
+    jne .failAccess
+    mov rdi, 6
+    mov esi, 1
+    mov eax, SYS_SEEK
+    int 0x80
+    cmp rax, 1
+    jne .failAccess
+    mov rdi, r15
+    lea rsi, [rel fileBuf]
+    mov edx, 1
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, 1
+    jne .failAccess
+    cmp byte [rel fileBuf], 'b'
+    jne .failAccess
+    mov edi, 6
     mov eax, SYS_CLOSE
     int 0x80
     mov rdi, r15
