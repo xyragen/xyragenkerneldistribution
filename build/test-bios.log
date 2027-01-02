@@ -5,8 +5,8 @@ e820 entries: 9
 cpu: AuthenticAMD QEMU Virtual CPU version 2.5+
 [PASS] e820 map
 memory: usable 255 MiB, highest 0x0000010000000000
-pmm: 65495 pages, 509 used
-paging: 4 level, cr3 0x00000000001FD000
+pmm: 65495 pages, 512 used
+paging: 4 level, cr3 0x0000000000200000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
@@ -63,6 +63,8 @@ pci: bus 0 devices: 7
 [PASS] fat32 write and delete
 [PASS] ext4 volume
 [PASS] ext4 stat and rejects
+[PASS] exfat volume
+[PASS] exfat stat and rejects
 [PASS] nvme controller
 [PASS] nvme sector write
 [PASS] privacy default deny
@@ -101,4 +103,4 @@ pkg: installed hello
 user: pkg manager ok
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
-selftest: 69 passed, 0 failed
+selftest: 71 passed, 0 failed
