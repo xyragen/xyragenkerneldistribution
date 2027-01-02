@@ -10,8 +10,11 @@ assemble  combines the FAT volume with the BIOS MBR and stage two
 
 import argparse
 import os
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 
 SECTOR = 512
 NVME_SECTORS = 8192
@@ -32,6 +35,8 @@ FAT32_RESERVED = 32
 FAT32_NUM_FATS = 2
 FAT32_ROOT_CLUSTER = 2
 FAT32_CLUSTER_SIZE = FAT32_SPC * SECTOR
+EXT4_LBA = FAT32_LBA + FAT32_SECTORS
+EXT4_SECTORS = 16384
 
 
 def fat_size(total_sectors):
@@ -332,13 +337,22 @@ def assemble(args):
                      b"\xFE\xFF\xFF", PART_LBA, PART_SECTORS)
     struct.pack_into("<B3sB3sII", mbr, 462, 0, b"\xFE\xFF\xFF", 0x0C,
                      b"\xFE\xFF\xFF", FAT32_LBA, FAT32_SECTORS)
+    ext4 = b""
+    if args.ext4:
+        with open(args.ext4, "rb") as f:
+            ext4 = f.read()
+        if len(ext4) != EXT4_SECTORS * SECTOR:
+            raise ValueError("ext4 image has unexpected size")
+        struct.pack_into("<B3sB3sII", mbr, 478, 0, b"\xFE\xFF\xFF", 0x83,
+                         b"\xFE\xFF\xFF", EXT4_LBA, EXT4_SECTORS)
 
-    total = (FAT32_LBA + FAT32_SECTORS) * SECTOR
+    total = (FAT32_LBA + FAT32_SECTORS) * SECTOR + len(ext4)
     with open(args.out, "wb") as f:
         f.write(mbr)
         f.write(stage2.ljust(16 * SECTOR, b"\x00"))
         f.write(b"\x00" * ((PART_LBA - 1 - 16) * SECTOR))
         f.write(fat)
+        f.write(ext4)
     print("assemble: wrote %s (%d bytes)" % (args.out, total))
 
 
@@ -348,6 +362,73 @@ def nvme(args):
     with open(args.out, "wb") as f:
         f.write(image)
     print("nvme: wrote %s (%d bytes)" % (args.out, len(image)))
+
+
+def run_ext4_tool(cmd, env=None, cwd=None):
+    result = subprocess.run(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    if result.returncode != 0:
+        raise ValueError("%s failed: %s" % (cmd[0], result.stdout.strip()[:400]))
+    return result.stdout
+
+
+def ext4(args):
+    for tool in ("mke2fs", "debugfs"):
+        if shutil.which(tool) is None:
+            raise ValueError("%s not found; install e2fsprogs" % tool)
+    tmp = tempfile.mkdtemp(prefix="xkd-ext4-")
+    try:
+        host = {
+            "host_hello": b"ext4 hello\n",
+            "host_long": b"long ext4 data\n",
+            "host_uni": b"unicode ext4\n",
+            "host_big": bytes((i * 7 + 3) & 0xFF for i in range(20000)),
+            "host_frag": bytes((i * 3 + 1) & 0xFF for i in range(65536)),
+            "host_empty": b"",
+        }
+        for name, data in host.items():
+            with open(os.path.join(tmp, name), "wb") as f:
+                f.write(data)
+        cmds = [
+            "mkdir SUB",
+            "mkdir MANY",
+            "write host_hello HELLO.TXT",
+            "write host_long \"A Long Ext4 File Name.txt\"",
+            "write host_uni SUB/INNER.TXT",
+            "write host_hello SUB/DEEP.TXT",
+            "write host_uni Caf\u00e9.txt",
+            "write host_big BIG.BIN",
+        ]
+        for i in range(400):
+            cmds.append("write host_empty MANY/F%03d.TXT" % i)
+        cmds += [
+            "write host_frag FRAG.BIN",
+            "punch FRAG.BIN 2 3",
+            "punch FRAG.BIN 5 5",
+            "punch FRAG.BIN 7 8",
+            "punch FRAG.BIN 10 10",
+        ]
+        cmd_path = os.path.join(tmp, "cmds.txt")
+        with open(cmd_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(cmds) + "\n")
+        image_path = os.path.abspath(args.out)
+        with open(image_path, "wb") as f:
+            f.write(b"\x00" * (EXT4_SECTORS * SECTOR))
+        env = dict(os.environ, E2FSPROGS_FAKE_TIME="1700000000")
+        run_ext4_tool([
+            "mke2fs", "-q", "-F", "-t", "ext4", "-b", "4096", "-I", "256",
+            "-N", "2048", "-U", "11111111-2222-3333-4444-555555555555",
+            "-O", "^has_journal,^metadata_csum,^64bit,^dir_index,^flex_bg," +
+            "^resize_inode,^orphan_file,^metadata_csum_seed,^quota,^project",
+            image_path, str(EXT4_SECTORS * SECTOR // 4096),
+        ], env)
+        result = run_ext4_tool(["debugfs", "-w", "-f", cmd_path, image_path],
+                               env, cwd=tmp)
+        if "not found" in result.lower() or "error" in result.lower():
+            raise ValueError("debugfs reported an error: %s" % result.strip()[:400])
+        print("ext4: wrote %s (%d bytes)" % (args.out, EXT4_SECTORS * SECTOR))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main():
@@ -363,11 +444,15 @@ def main():
     a.add_argument("--fat", required=True)
     a.add_argument("--mbr", required=True)
     a.add_argument("--stage2", required=True)
+    a.add_argument("--ext4")
     a.add_argument("--out", required=True)
     a.set_defaults(func=assemble)
     n = sub.add_parser("nvme")
     n.add_argument("--out", required=True)
     n.set_defaults(func=nvme)
+    e = sub.add_parser("ext4")
+    e.add_argument("--out", required=True)
+    e.set_defaults(func=ext4)
     args = parser.parse_args()
     try:
         args.func(args)
