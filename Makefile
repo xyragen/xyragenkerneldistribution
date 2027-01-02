@@ -31,6 +31,7 @@ else
 KERNEL_SRC := $(filter-out src/kernel/drivers/%,$(KERNEL_SRC))
 endif
 KERNEL_OBJ := $(patsubst src/kernel/%.asm,$(BUILD)/kernel/%.o,$(KERNEL_SRC))
+HEADER_DEPS := $(wildcard src/kernel/include/*.inc)
 KERNEL_BIN := $(BUILD)/kernel.bin
 EFI_BIN := $(BUILD)/bootx64.efi
 FAT_IMG := $(BUILD)/fat.img
@@ -57,13 +58,13 @@ olddefconfig:
 menuconfig:
 	$(PYTHON) tools/kconfig.py menuconfig
 
-$(BUILD)/userDemo.o: src/user/demo.asm src/kernel/include/userspace.inc | $(BUILD)
+$(BUILD)/userDemo.o: src/user/demo.asm $(HEADER_DEPS) | $(BUILD)
 	$(NASM) -f elf64 -I src/kernel/include -o $@ $<
 
 $(BUILD)/userDemo.elf: $(BUILD)/userDemo.o src/user/user.ld
 	$(LD) -m elf_x86_64 -T src/user/user.ld -o $@ $(BUILD)/userDemo.o
 
-$(BUILD)/userExec.o: src/user/execDemo.asm src/kernel/include/userspace.inc | $(BUILD)
+$(BUILD)/userExec.o: src/user/execDemo.asm $(HEADER_DEPS) | $(BUILD)
 	$(NASM) -f elf64 -I src/kernel/include -o $@ $<
 
 $(BUILD)/userExec.elf: $(BUILD)/userExec.o src/user/user.ld
@@ -71,7 +72,7 @@ $(BUILD)/userExec.elf: $(BUILD)/userExec.o src/user/user.ld
 
 $(BUILD)/kernel/userspace/user.o: $(BUILD)/userDemo.elf $(BUILD)/userExec.elf
 
-$(BUILD)/kernel/%.o: src/kernel/%.asm $(BUILD)/config.inc
+$(BUILD)/kernel/%.o: src/kernel/%.asm $(HEADER_DEPS) $(BUILD)/config.inc
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 $(INCLUDES) -o $@ $<
 
