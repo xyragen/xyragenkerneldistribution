@@ -2051,6 +2051,13 @@ start:
     int 0x80
     cmp rax, -EACCES
     jne .travAllowBad
+    lea rdi, [rel rootNew]
+    mov esi, rootNewEnd - rootNew
+    mov edx, 1 | 2 | 0x100
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -EACCES
+    jne .travAllowBad
     lea rdi, [rel travFile]
     mov esi, travFileEnd - travFile
     mov eax, SYS_UNLINK
@@ -2404,6 +2411,8 @@ travFile: db "trav/f"
 travFileEnd:
 travNew: db "trav/new"
 travNewEnd:
+rootNew: db "rootnew"
+rootNewEnd:
 libMsg: db "user: libc abi ok", 10
 libMsgEnd:
 libStr: db "xkd", 0
