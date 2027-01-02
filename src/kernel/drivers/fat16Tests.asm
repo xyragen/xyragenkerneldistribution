@@ -62,10 +62,17 @@ runFat16Tests:
     call fat16ReadFile
     cmp rax, 512
     jne .fail
+    ; Skip the bootstrap GDT descriptors at offset 0x1C8: the CPU sets
+    ; their accessed bits when it loads the descriptors.
     lea rsi, [rel fatFileBuf]
     lea rdi, [rel __kernel_start]
-    mov ecx, 64
+    mov ecx, 57
     cld
+    repe cmpsq
+    jne .fail
+    lea rsi, [rel fatFileBuf + 0x1E0]
+    lea rdi, [rel __kernel_start + 0x1E0]
+    mov ecx, 4
     repe cmpsq
     jne .fail
     lea rdi, [rel fatPathKernel]
