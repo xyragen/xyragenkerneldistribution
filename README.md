@@ -2,17 +2,21 @@
 
 XKD is an independent x86_64 monolithic kernel written entirely in NASM assembly. It has a custom bootloader for Legacy BIOS and UEFI. The kernel is licensed under GPL-3.0-or-later; see LICENSE.
 
-## Build and run
+## Setup and build
 
 Needed tools: nasm, GNU ld, objcopy, lld-link from LLVM, python3, qemu-system-x86_64, and OVMF firmware for UEFI runs.
+
+tools/setup.sh: checks the needed tools and installs missing packages with the system package manager; use --check to only report
+make deps: runs tools/setup.sh --check
 
 make: builds the kernel, bootloader and build/xkd.img with the default configuration
 make defconfig: resets build/.config to configs/x86_64_defconfig
 make menuconfig: prompts for each configuration option
 make olddefconfig: keeps build/.config values and fills in new symbols
 make run: boots the image in QEMU with Legacy BIOS and serial output on stdio
-make run-uefi: boots the image in QEMU with OVMF
+make run-uefi: boots the image in QEMU with OVMF; set OVMF_CODE and OVMF_VARS when the firmware is in a nonstandard path
 make test: boots under BIOS and UEFI and checks the self test summary
+make install DEVICE=/dev/sdX: writes build/xkd.img to an unmounted USB disk or other block device
 make clean: removes build/
 
 ## Layout
