@@ -34,6 +34,29 @@ global start
 
 section .text
 
+sigHandler:
+    mov [rel sigReceived], rdi
+    ret
+faultSigHandler:
+    mov [rel sigFaultSig], rdi
+    lea rcx, [rel faultRecover]
+    mov [rsi + 136], rcx
+    ret
+faultRecover:
+    cmp qword [rel sigFaultSig], 11
+    jne .faultHandlerBad
+    mov edi, 61
+    mov eax, SYS_EXIT
+    int 0x80
+.faultHandlerBad:
+    mov edi, 62
+    mov eax, SYS_EXIT
+    int 0x80
+sigRestorer:
+    mov eax, SYS_SIGRETURN
+    int 0x80
+    jmp sigRestorer
+
 start:
     lea rdi, [rel msgHello]
     mov esi, msgHelloEnd - msgHello
@@ -1897,6 +1920,48 @@ start:
     cmp rax, 15
     jne .failSignal
 
+    ; A hardware page fault enters a user SIGSEGV handler. The handler sets
+    ; the saved RIP in the frame to a recovery address and sigreturn resumes
+    ; there.
+    xor eax, eax
+    mov [rel sigFaultSig], rax
+    lea rdi, [rel sigAct]
+    lea rax, [rel faultSigHandler]
+    mov [rdi], rax
+    lea rax, [rel sigRestorer]
+    mov [rdi + 8], rax
+    mov edi, 11
+    lea rsi, [rel sigAct]
+    xor edx, edx
+    mov eax, SYS_SIGACTION
+    int 0x80
+    test rax, rax
+    jnz .failFaultHandler
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failFaultHandler
+    jnz .faultHandlerParent
+    mov rax, USER_BASE + 0x1F000
+    mov rax, [rax]
+    mov edi, 60
+    mov eax, SYS_EXIT
+    int 0x80
+.faultHandlerParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 61 << 8
+    jne .failFaultHandler
+    lea rdi, [rel sigAct]
+    mov qword [rdi], 0
+    mov qword [rdi + 8], 0
+    mov edi, 11
+    lea rsi, [rel sigAct]
+    xor edx, edx
+    mov eax, SYS_SIGACTION
+    int 0x80
+
     ; Directory search permission is checked on every path component.
     lea rdi, [rel travDir]
     mov esi, travDirEnd - travDir
@@ -2274,18 +2339,13 @@ start:
     jmp .exit
 .failLib:
     mov edi, 35
+    jmp .exit
+.failFaultHandler:
+    mov edi, 36
 .exit:
     mov eax, SYS_EXIT
     int 0x80
     jmp .hang
-
-sigHandler:
-    mov [rel sigReceived], rdi
-    ret
-sigRestorer:
-    mov eax, SYS_SIGRETURN
-    int 0x80
-    jmp sigRestorer
 
 section .rodata
 msgHello: db "user: hello from ring 3", 10
@@ -2379,6 +2439,7 @@ statBuf: resb 24
 execArgBlock: resb 48
 execEnvBlock: resb 24
 sigReceived: resq 1
+sigFaultSig: resq 1
 sigAct: resb 16
 sigOld: resb 16
 sigSet: resb 8
