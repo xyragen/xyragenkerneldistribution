@@ -8,8 +8,8 @@ e820 entries: 25
 cpu: AuthenticAMD QEMU Virtual CPU version 2.5+
 [PASS] e820 map
 memory: usable 204 MiB, highest 0x0000010000000000
-pmm: 65238 pages, 13184 used
-paging: 4 level, cr3 0x00000000001E1000
+pmm: 65238 pages, 13185 used
+paging: 4 level, cr3 0x00000000001E2000
 interrupts: on, timer: 1000 Hz
 scheduler: ready
 privacy: policy engine ready
@@ -77,6 +77,8 @@ user: exec ok
 user: exec ok
 user: libc abi ok
 user: exec ok
+user: printf 7 xkd
+!user: puts ok
 user: ring 3 checks ok
 [PASS] user ring 3 syscalls
 [PASS] user memory copy
@@ -92,6 +94,8 @@ user: exec ok
 user: exec ok
 user: libc abi ok
 user: exec ok
+user: printf 7 xkd
+!user: puts ok
 user: ring 3 checks ok
 [PASS] user ring 3 preemption
 selftest: 67 passed, 0 failed
