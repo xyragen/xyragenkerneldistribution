@@ -42,6 +42,7 @@ EFI_BIN := $(BUILD)/bootx64.efi
 FAT_IMG := $(BUILD)/fat.img
 NVME_IMG := $(BUILD)/nvme.img
 EXT4_IMG := $(BUILD)/ext4.img
+EXFAT_IMG := $(BUILD)/exfat.img
 XKD_IMG := $(BUILD)/xkd.img
 QEMU_NVME := -drive file=$(NVME_IMG),format=raw,if=none,id=xkdnvme -device nvme,drive=xkdnvme,serial=XKDNVME
 
@@ -112,8 +113,11 @@ $(BUILD)/mbr.bin: src/boot/bios/mbr.asm | $(BUILD)
 $(EXT4_IMG): tools/buildImage.py | $(BUILD)
 	$(PYTHON) tools/buildImage.py ext4 --out $@
 
-$(XKD_IMG): $(FAT_IMG) $(BUILD)/mbr.bin $(BUILD)/stage2.bin $(EXT4_IMG) tools/buildImage.py
-	$(PYTHON) tools/buildImage.py assemble --fat $(FAT_IMG) --mbr $(BUILD)/mbr.bin --stage2 $(BUILD)/stage2.bin --ext4 $(EXT4_IMG) --out $@
+$(EXFAT_IMG): tools/buildImage.py | $(BUILD)
+	$(PYTHON) tools/buildImage.py exfat --out $@
+
+$(XKD_IMG): $(FAT_IMG) $(BUILD)/mbr.bin $(BUILD)/stage2.bin $(EXT4_IMG) $(EXFAT_IMG) tools/buildImage.py
+	$(PYTHON) tools/buildImage.py assemble --fat $(FAT_IMG) --mbr $(BUILD)/mbr.bin --stage2 $(BUILD)/stage2.bin --ext4 $(EXT4_IMG) --exfat $(EXFAT_IMG) --out $@
 
 $(NVME_IMG): tools/buildImage.py | $(BUILD)
 	$(PYTHON) tools/buildImage.py nvme --out $@
