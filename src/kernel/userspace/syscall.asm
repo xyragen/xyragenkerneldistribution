@@ -372,8 +372,9 @@ sysCheckDirs:
 
 ; sysCheckParentWrite(rdi = resolved kernel path, rsi = length) -> rax = 0
 ; when the caller may create or remove children in the parent directory, or
-; -EACCES when the parent denies write or search. Root and paths without a
-; parent directory slash pass; missing parents are left to the operation.
+; -EACCES when the parent denies write or search. A path with no slash uses
+; the root directory, which is 0755 and denies non-root writers. Root callers
+; pass; missing parents are left to the operation.
 sysCheckParentWrite:
     push rbx
     push r12
@@ -402,7 +403,10 @@ sysCheckParentWrite:
     jmp .scan
 .scanDone:
     test ebx, ebx
-    jz .ok
+    jnz .parentCheck
+    mov rax, -EACCES
+    jmp .out
+.parentCheck:
     mov rdi, r12
     mov esi, ebx
     mov edx, 6
