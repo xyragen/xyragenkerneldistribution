@@ -21,6 +21,7 @@ global userFault
 
 extern currentThread
 extern procSignal
+extern procDeliverSignal
 extern threadExit
 extern userTestStatus
 extern procGet
@@ -114,17 +115,47 @@ userFault:
     jne .sigReady
     mov ecx, SIGILL
 .sigReady:
+    mov r15d, ecx
     mov rax, [rel currentThread]
     test rax, rax
     jz .exit
     mov edi, [rax + THREAD_PROC]
     test edi, edi
     jz .noProc
-    mov esi, ecx
+    call procGet
+    test rax, rax
+    jz .noProc
+    mov rbx, rax
+    cmp r15d, 9
+    je .defaultKill
+    mov edx, r15d
+    dec edx
+    mov rax, [rbx + PROC_SIGHAND + rdx * 8]
+    cmp rax, 1
+    jbe .defaultKill
+    bt dword [rbx + PROC_SIGMASK], edx
+    jc .defaultKill
+    mov r8, [rbx + PROC_SIGREST + rdx * 8]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, rax
+    mov edx, r15d
+    call procDeliverSignal
+    test eax, eax
+    jnz .defaultKill
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.defaultKill:
+    mov edi, [rbx + PROC_PID]
+    mov esi, r15d
     call procSignal
     jmp .exit
 .noProc:
-    mov [rel userTestStatus], ecx
+    mov [rel userTestStatus], r15d
 .exit:
     xor edi, edi
     call threadExit
