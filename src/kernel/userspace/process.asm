@@ -6,12 +6,14 @@
 ; collects the exit status and frees the root.
 
 %include "userspace.inc"
+%include "scheduler.inc"
 
 global procInit
 global procGet
 global procCreate
 global procExit
 global procSignal
+global procHasPending
 global procWait
 global procRemove
 global procClosePipes
@@ -30,6 +32,7 @@ global procSetSid
 extern userSpaceDestroy
 extern userTestStatus
 extern threadSleep
+extern currentThread
 extern pipeCloseOwner
 extern pipeRef
 extern pipeRelease
@@ -192,6 +195,29 @@ procExit:
 .out:
     pop r12
     pop rbx
+    ret
+
+; procHasPending() -> eax = 1 when the current process has a pending signal
+; that is not blocked, 0 otherwise. Blocking calls use this to return EINTR.
+procHasPending:
+    mov rax, [rel currentThread]
+    test rax, rax
+    jz .no
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .no
+    call procGet
+    test rax, rax
+    jz .no
+    mov ecx, [rax + PROC_PENDING]
+    mov edx, [rax + PROC_SIGMASK]
+    not edx
+    and ecx, edx
+    jz .no
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
     ret
 
 ; procSignal(rdi = pid, esi = signal): marks the process a zombie killed by
