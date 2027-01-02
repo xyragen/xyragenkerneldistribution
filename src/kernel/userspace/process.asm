@@ -6,6 +6,7 @@
 ; collects the exit status and frees the root.
 
 %include "userspace.inc"
+%include "errno.inc"
 %include "scheduler.inc"
 
 global procInit
@@ -317,9 +318,15 @@ procWait:
     mov eax, r12d
     jmp .out
 .wait:
+    call procHasPending
+    test eax, eax
+    jnz .intr
     mov edi, 1
     call threadSleep
     jmp .retry
+.intr:
+    mov eax, -EINTR
+    jmp .out
 .fail:
     mov eax, -1
 .out:
