@@ -8,6 +8,25 @@
 
 %include "userspace.inc"
 %include "errno.inc"
+%include "libxkd.inc"
+
+extern write
+extern read
+extern open
+extern close
+extern getpid
+extern fork
+extern waitpid
+extern _exit
+extern pipe
+extern dup2
+extern kill
+extern sigaction
+extern sigprocmask
+extern strlen
+extern strcmp
+extern memcpy
+extern memset
 
 bits 64
 default rel
@@ -1878,6 +1897,261 @@ start:
     cmp rax, 15
     jne .failSignal
 
+    ; Directory search permission is checked on every path component.
+    lea rdi, [rel travDir]
+    mov esi, travDirEnd - travDir
+    mov edx, 0x1ED
+    mov eax, SYS_MKDIR
+    int 0x80
+    test rax, rax
+    jnz .failDirPerm
+    lea rdi, [rel travFile]
+    mov esi, travFileEnd - travFile
+    mov edx, 1 | 2 | 0x100
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .failDirPerm
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    lea rdi, [rel travDir]
+    mov esi, travDirEnd - travDir
+    mov edx, 0x180
+    mov eax, SYS_CHMOD
+    int 0x80
+    test rax, rax
+    jnz .failDirPerm
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failDirPerm
+    jnz .travDenyParent
+    mov edi, 1000
+    mov eax, SYS_SETUID
+    int 0x80
+    test rax, rax
+    jnz .travDenyBad
+    lea rdi, [rel travFile]
+    mov esi, travFileEnd - travFile
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    cmp rax, -EACCES
+    jne .travDenyBad
+    mov edi, 56
+    mov eax, SYS_EXIT
+    int 0x80
+.travDenyBad:
+    mov edi, 55
+    mov eax, SYS_EXIT
+    int 0x80
+.travDenyParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 56 << 8
+    jne .failDirPerm
+    lea rdi, [rel travDir]
+    mov esi, travDirEnd - travDir
+    mov edx, 0x1ED
+    mov eax, SYS_CHMOD
+    int 0x80
+    test rax, rax
+    jnz .failDirPerm
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failDirPerm
+    jnz .travAllowParent
+    mov edi, 1000
+    mov eax, SYS_SETUID
+    int 0x80
+    test rax, rax
+    jnz .travAllowBad
+    lea rdi, [rel travFile]
+    mov esi, travFileEnd - travFile
+    xor edx, edx
+    mov eax, SYS_OPEN
+    int 0x80
+    test rax, rax
+    js .travAllowBad
+    mov rdi, rax
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, 57
+    mov eax, SYS_EXIT
+    int 0x80
+.travAllowBad:
+    mov edi, 54
+    mov eax, SYS_EXIT
+    int 0x80
+.travAllowParent:
+    mov rdi, rax
+    mov eax, SYS_WAIT
+    int 0x80
+    cmp rax, 57 << 8
+    jne .failDirPerm
+    lea rdi, [rel travFile]
+    mov esi, travFileEnd - travFile
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failDirPerm
+    lea rdi, [rel travDir]
+    mov esi, travDirEnd - travDir
+    mov eax, SYS_UNLINK
+    int 0x80
+    test rax, rax
+    jnz .failDirPerm
+
+    ; A blocking pipe read returns EINTR after a caught signal arrives.
+    mov qword [rel sigReceived], 0
+    lea rdi, [rel pipePair]
+    mov eax, SYS_PIPE2
+    int 0x80
+    test eax, eax
+    jnz .failEintr
+    mov r12d, [rel pipePair]
+    mov r13d, [rel pipePair + 4]
+    mov eax, SYS_FORK
+    int 0x80
+    test rax, rax
+    js .failEintr
+    jnz .eintrParent
+    mov edi, 2
+    mov eax, SYS_SLEEP
+    int 0x80
+    mov eax, SYS_GETPPID
+    int 0x80
+    mov rdi, rax
+    mov esi, 10
+    mov eax, SYS_KILL
+    int 0x80
+    xor edi, edi
+    mov eax, SYS_EXIT
+    int 0x80
+.eintrParent:
+    mov rbx, rax
+    mov edi, r12d
+    lea rsi, [rel fileBuf]
+    mov edx, 1
+    mov eax, SYS_READ
+    int 0x80
+    cmp rax, -EINTR
+    jne .failEintr
+    cmp qword [rel sigReceived], 10
+    jne .failEintr
+    mov rdi, rbx
+    mov eax, SYS_WAIT
+    int 0x80
+    test rax, rax
+    jnz .failEintr
+    mov edi, r12d
+    mov eax, SYS_CLOSE
+    int 0x80
+    mov edi, r13d
+    mov eax, SYS_CLOSE
+    int 0x80
+
+    ; C ABI wrappers from libxkd: string and memory helpers, stdio, file
+    ; calls, pipes, fork and waitpid, and signal masks.
+    mov edi, 1
+    lea rsi, [rel libMsg]
+    mov edx, libMsgEnd - libMsg
+    call write
+    cmp rax, libMsgEnd - libMsg
+    jne .failLib
+    lea rdi, [rel libStr]
+    call strlen
+    cmp rax, 3
+    jne .failLib
+    lea rdi, [rel libBuf]
+    lea rsi, [rel libStr]
+    mov edx, 3
+    call memcpy
+    lea rdi, [rel libBuf]
+    lea rsi, [rel libStr]
+    call strcmp
+    test eax, eax
+    jnz .failLib
+    lea rdi, [rel libBuf]
+    mov esi, 'X'
+    mov edx, 3
+    call memset
+    cmp byte [rel libBuf], 'X'
+    jne .failLib
+    lea rdi, [rel libPath]
+    mov esi, XKD_O_RDONLY
+    xor edx, edx
+    call open
+    test rax, rax
+    js .failLib
+    mov r15, rax
+    mov rdi, r15
+    lea rsi, [rel libBuf]
+    mov edx, 5
+    call read
+    cmp rax, 5
+    jne .failLib
+    mov rdi, r15
+    call close
+    test rax, rax
+    jnz .failLib
+    call getpid
+    test rax, rax
+    jle .failLib
+    lea rdi, [rel libFds]
+    call pipe
+    test rax, rax
+    jnz .failLib
+    mov edi, [rel libFds + 4]
+    lea rsi, [rel libStr]
+    mov edx, 3
+    call write
+    cmp rax, 3
+    jne .failLib
+    mov edi, [rel libFds]
+    lea rsi, [rel libBuf]
+    mov edx, 3
+    call read
+    cmp rax, 3
+    jne .failLib
+    mov edi, [rel libFds]
+    call close
+    mov edi, [rel libFds + 4]
+    call close
+    call fork
+    test rax, rax
+    js .failLib
+    jnz .libParent
+    mov edi, 9
+    call _exit
+.libParent:
+    mov r12, rax
+    mov rdi, r12
+    lea rsi, [rel libStatus]
+    xor edx, edx
+    call waitpid
+    cmp rax, r12
+    jne .failLib
+    cmp dword [rel libStatus], 9 << 8
+    jne .failLib
+    mov qword [rel libSet], 1 << 9
+    mov edi, XKD_SIG_BLOCK
+    lea rsi, [rel libSet]
+    lea rdx, [rel libOldSet]
+    call sigprocmask
+    test rax, rax
+    jnz .failLib
+    mov qword [rel libSet], 0
+    mov edi, XKD_SIG_SETMASK
+    lea rsi, [rel libSet]
+    xor edx, edx
+    call sigprocmask
+    test rax, rax
+    jnz .failLib
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -1978,6 +2252,15 @@ start:
     jmp .exit
 .failSignal:
     mov edi, 32
+    jmp .exit
+.failDirPerm:
+    mov edi, 33
+    jmp .exit
+.failEintr:
+    mov edi, 34
+    jmp .exit
+.failLib:
+    mov edi, 35
 .exit:
     mov eax, SYS_EXIT
     int 0x80
@@ -2042,6 +2325,14 @@ accNameEnd:
 accData: db "abc"
 accAppend: db "de"
 accPipe: db "pq"
+travDir: db "trav"
+travDirEnd:
+travFile: db "trav/f"
+travFileEnd:
+libMsg: db "user: libc abi ok", 10
+libMsgEnd:
+libStr: db "xkd", 0
+libPath: db "accf", 0
 nestedData: db "nested file"
 nestedDataEnd:
 listDir: db "ldir"
@@ -2077,3 +2368,8 @@ sigAct: resb 16
 sigOld: resb 16
 sigSet: resb 8
 sigOldSet: resb 8
+libBuf: resb 16
+libFds: resb 8
+libStatus: resd 1
+libSet: resq 1
+libOldSet: resq 1
