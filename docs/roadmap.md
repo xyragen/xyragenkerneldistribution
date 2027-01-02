@@ -90,9 +90,9 @@ Done: signal dispositions, masks and sigreturn. sigaction (48) stores a handler 
 
 Done: directory permission checks. Path resolution checks the execute bit of every existing directory prefix for non-root callers; readdir requires read permission on the directory; create, mkdir, unlink and both rename paths check write and search permission on the parent directory. wait and sleep return EINTR when an unblocked pending signal exists, like blocking pipe calls.
 
-Done: a user space C ABI wrapper library in src/user/libxkd.asm with libxkd.inc. Wrappers follow the System V AMD64 calling convention for string and memory helpers, write, read, open with POSIX flag mapping to kernel flags, close, getpid, fork, waitpid, _exit, pipe, dup2, kill, sigaction, sigprocmask, unlink, mkdir, chdir, getcwd, stat, umask and lseek. Negative kernel results set the global errno and return -1. The ring 3 demo links the library and exercises the wrappers.
+Done: a user space C ABI wrapper library in src/user/libxkd.asm with libxkd.inc. Wrappers follow the System V AMD64 calling convention for string and memory helpers strlen, strcmp, strcpy, strncpy, strcat, strchr, memcpy, memset, memcmp and memmove, write, read, open with POSIX flag mapping to kernel flags, close, getpid, getppid, fork, waitpid, _exit, setsid, getsid, setpgid, getpgid, pipe, dup, dup2, kill, sigaction, sigprocmask, unlink, mkdir, chdir, getcwd, stat, umask, lseek, chmod, chown, rename, getuid, getgid, setuid, setgid, uname, time, sched_yield, brk, sbrk and execve. execve builds the kernel argv and envp blocks from NULL terminated arrays. Negative kernel results set the global errno and return -1. The ring 3 demo links the library and exercises the wrappers.
 
-Remaining: complete libc coverage and an external POSIX conformance test suite.
+Remaining: buffered stdio and the printf family, a directory stream API, sleep in seconds, malloc, and an external POSIX conformance test suite.
 
 ## Phase 9: networking (planned)
 
