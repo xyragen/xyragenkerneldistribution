@@ -62,7 +62,9 @@ Done: an NVMe block driver through the PCI registry: enables memory space and bu
 
 Done: a virtual filesystem layer with an ops table dispatch and mount points: four mount slots with longest prefix routing on component boundaries, a fresh ramfs instance per mount, mount validation on an existing empty directory, nested mounts, unmount that rejects a mount with a mount below it, exact mount path stat as a directory and readdir of the mounted root, cross mount rename reject, composite node ids that carry the mount slot and packed descriptors that add the mount slot beside the raw id and generation, with tests under BIOS and UEFI.
 
-Remaining: drivers for ext4, exFAT, NTFS, Btrfs and XFS in that order.
+Done: a read only ext4 driver on partition 2 of the AHCI disk: MBR partition scan with superblock magic 0xEF53, superblock validation for 1024 to 4096 byte blocks, 128 to 1024 byte inodes and 32 byte group descriptors, rejection of journal, 64 bit, htree directory and other unsupported incompatible features, inode lookup through group descriptors, extent trees of depth 0 and up through index nodes, holes and unwritten extents, case sensitive linear directory lookup across multiple blocks, regular file reads with byte limits, and stat output for type, size, mode permission bits, uid and gid. The test image is built by tools/buildImage.py with mke2fs and debugfs and has small, long name, nested, non-ASCII and multi-block files, a fragmented file with holes and a depth 1 extent tree, and a directory spanning two blocks. The tests cover mount, all reads, pattern and hole checks, lookup in both directory blocks, stat fields, missing paths, directory reads, leading, trailing and double slash rejects and case mismatch.
+
+Remaining: drivers for exFAT, NTFS, Btrfs and XFS, and an ext4 write path, in that order.
 
 ## POSIX compatibility (in progress)
 
