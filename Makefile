@@ -58,11 +58,14 @@ olddefconfig:
 menuconfig:
 	$(PYTHON) tools/kconfig.py menuconfig
 
-$(BUILD)/userDemo.o: src/user/demo.asm $(HEADER_DEPS) | $(BUILD)
-	$(NASM) -f elf64 -I src/kernel/include -o $@ $<
+$(BUILD)/userDemo.o: src/user/demo.asm src/user/libxkd.inc $(HEADER_DEPS) | $(BUILD)
+	$(NASM) -f elf64 -I src/kernel/include -I src/user -o $@ $<
 
-$(BUILD)/userDemo.elf: $(BUILD)/userDemo.o src/user/user.ld
-	$(LD) -m elf_x86_64 -T src/user/user.ld -o $@ $(BUILD)/userDemo.o
+$(BUILD)/libxkd.o: src/user/libxkd.asm src/user/libxkd.inc $(HEADER_DEPS) | $(BUILD)
+	$(NASM) -f elf64 -I src/kernel/include -I src/user -o $@ $<
+
+$(BUILD)/userDemo.elf: $(BUILD)/userDemo.o $(BUILD)/libxkd.o src/user/user.ld
+	$(LD) -m elf_x86_64 -T src/user/user.ld -o $@ $(BUILD)/userDemo.o $(BUILD)/libxkd.o
 
 $(BUILD)/userExec.o: src/user/execDemo.asm $(HEADER_DEPS) | $(BUILD)
 	$(NASM) -f elf64 -I src/kernel/include -o $@ $<
