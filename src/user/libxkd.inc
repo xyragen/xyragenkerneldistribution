@@ -20,4 +20,7 @@
 %define XKD_SIG_UNBLOCK 1
 %define XKD_SIG_SETMASK 2
 
+%define XKD_TICKS_PER_SEC 1000
+%define XKD_PATH_MAX     48
+
 %endif
