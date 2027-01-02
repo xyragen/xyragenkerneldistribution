@@ -92,7 +92,9 @@ Done: directory permission checks. Path resolution checks the execute bit of eve
 
 Done: a user space C ABI wrapper library in src/user/libxkd.asm with libxkd.inc. Wrappers follow the System V AMD64 calling convention for string and memory helpers strlen, strcmp, strcpy, strncpy, strcat, strchr, memcpy, memset, memcmp and memmove, write, read, open with POSIX flag mapping to kernel flags, close, getpid, getppid, fork, waitpid, _exit, setsid, getsid, setpgid, getpgid, pipe, dup, dup2, kill, sigaction, sigprocmask, unlink, mkdir, chdir, getcwd, stat, umask, lseek, chmod, chown, rename, getuid, getgid, setuid, setgid, uname, time, sched_yield, brk, sbrk and execve. execve builds the kernel argv and envp blocks from NULL terminated arrays. Negative kernel results set the global errno and return -1. The ring 3 demo links the library and exercises the wrappers.
 
-Remaining: buffered stdio and the printf family, a directory stream API, sleep in seconds, malloc, and an external POSIX conformance test suite.
+Done: buffered standard I/O and the printf family in src/user/libxkd.asm: sleep in seconds at 1000 ticks per second with signal interruption, malloc, free, calloc and realloc over a first fit free list on the sbrk heap with 16 byte alignment, block splitting and adjacent free block coalescing, overflow and out of memory failure, opendir, readdir and closedir over the readdir system call with directory validation and a dirent layout, and snprintf, sprintf, printf, puts and putchar with one formatter that supports %c, %s, %d, %i, %u, %x, %X, %p and %%, width, zero padding, left alignment and the l, z and h length letters. Variadic wrappers read register and stack arguments only as the format needs them. The ring 3 demo checks sleep timing, allocation and reuse, calloc zeroing, allocation failure, directory stream listing and errors, formatted output, truncation and return values.
+
+Remaining: an external POSIX conformance test suite.
 
 ## Phase 9: networking (planned)
 
