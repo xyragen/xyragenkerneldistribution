@@ -14,7 +14,7 @@ SECTIONS
     . = 0x8000000000;
     .text : { *(.text*) } :text
     .rodata : { *(.rodata*) } :text
-    . = 0x8000003000;
+    . = 0x8000004000;
     .data : { *(.data*) } :data
     .bss : { *(.bss*) *(COMMON) } :data
 }
