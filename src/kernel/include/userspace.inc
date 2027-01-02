@@ -53,9 +53,17 @@
 %define SYS_EXECVE              45
 %define SYS_DUP                 46
 %define SYS_DUP2                47
+%define SYS_SIGACTION           48
+%define SYS_SIGMASK             49
+%define SYS_SIGRETURN           50
 
 %define SIGKILL                 9
 %define SIGTERM                 15
+%define SIG_DFL                 0
+%define SIG_IGN                 1
+%define SIG_BLOCK               1
+%define SIG_UNBLOCK             2
+%define SIG_SETMASK             3
 
 ; File descriptor entry: low dword is a packed vfs id, or a special
 ; descriptor marked by FD_SPECIAL. Special descriptors hold a console kind
@@ -78,7 +86,7 @@
 %define USER_STACK_OFFSET       0x10000
 %define USER_STACK_SIZE         0x1000
 %define USER_REGION_SIZE        0x20000
-%define USER_HEAP_BASE          (USER_BASE + 0x2000)
+%define USER_HEAP_BASE          (USER_BASE + 0x4000)
 %define USER_HEAP_MAX           (USER_BASE + 0x8000)
 %define USER_STACK_GROW_MIN     (USER_BASE + 0x9000)
 %define USER_STACK_BASE         (USER_BASE + USER_STACK_OFFSET)
@@ -111,7 +119,10 @@
 %define PROC_UMASK              180
 %define PROC_PENDING            184
 %define PROC_FDFLAGS            192
-%define PROC_SIZE               200
+%define PROC_SIGMASK            200
+%define PROC_SIGHAND            208
+%define PROC_SIGREST            464
+%define PROC_SIZE               720
 
 ; Per-descriptor flags byte: access mode plus O_APPEND.
 %define FD_FL_READ              1
