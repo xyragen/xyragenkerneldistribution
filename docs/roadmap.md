@@ -96,6 +96,8 @@ Done: a user space C ABI wrapper library in src/user/libxkd.asm with libxkd.inc.
 
 Done: buffered standard I/O and the printf family in src/user/libxkd.asm: sleep in seconds at 1000 ticks per second with signal interruption, malloc, free, calloc and realloc over a first fit free list on the sbrk heap with 16 byte alignment, block splitting and adjacent free block coalescing, overflow and out of memory failure, opendir, readdir and closedir over the readdir system call with directory validation and a dirent layout, and snprintf, sprintf, printf, puts and putchar with one formatter that supports %c, %s, %d, %i, %u, %x, %X, %p and %%, width, zero padding, left alignment and the l, z and h length letters. Variadic wrappers read register and stack arguments only as the format needs them. The ring 3 demo checks sleep timing, allocation and reuse, calloc zeroing, allocation failure, directory stream listing and errors, formatted output, truncation and return values.
 
+Done: user-space package management. The kernel handles storage only: block drivers, the virtual filesystem, filesystem drivers and the file system calls. Package logic lives in a ring 3 program, src/user/pkgmr.asm, linked into the demo. It installs a binary package file into pkg/<name>, lists installed packages from pkgdb, and removes a package together with its files and database record, using only the kernel file system calls. The demo tests install, file read back, listing, duplicate install reject, missing package reject, corrupt package reject, remove and node cleanup.
+
 Remaining: an external POSIX conformance test suite.
 
 ## Phase 9: networking (planned)
