@@ -5,6 +5,7 @@
 ; status and the user page root. Forked children own their root; wait
 ; collects the exit status and frees the root.
 
+%include "interrupts.inc"
 %include "userspace.inc"
 %include "errno.inc"
 %include "scheduler.inc"
@@ -14,6 +15,7 @@ global procGet
 global procCreate
 global procExit
 global procSignal
+global procDeliverSignal
 global procHasPending
 global procWait
 global procRemove
@@ -37,6 +39,7 @@ extern currentThread
 extern pipeCloseOwner
 extern pipeRef
 extern pipeRelease
+extern userCopyToUser
 
 section .bss
 alignb 16
@@ -244,6 +247,78 @@ procSignal:
     mov [rel userTestStatus], esi
     mov dword [rbx + PROC_STATE], PROC_STATE_FREE
 .out:
+    pop r12
+    pop rbx
+    ret
+
+; procDeliverSignal(rdi = process pointer, rsi = saved register frame,
+; edx = signal number, rcx = handler, r8 = restorer) -> eax = 0 ok, -1 on
+; a user stack write fault. Saves the old mask in the frame error word,
+; blocks the signal, writes the restorer address and the frame to the user
+; stack and rewrites the saved frame to enter the handler with the signal
+; number in RDI and the frame pointer in RSI.
+procDeliverSignal:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    mov r15, rcx
+    mov rbx, r8
+    mov eax, [r12 + PROC_SIGMASK]
+    mov [r13 + REGS_ERROR], eax
+    mov ecx, r14d
+    dec ecx
+    mov eax, 1
+    shl eax, cl
+    or [r12 + PROC_SIGMASK], eax
+    mov r8, [r13 + REGS_RSP]
+    sub r8, 208
+    and r8, -16
+    lea r9, [r8 - 8]
+    sub rsp, 32
+    mov [rsp], rbx
+    mov [rsp + 8], r8
+    mov [rsp + 16], r9
+    mov [rsp + 24], r15
+    mov rdi, r9
+    lea rsi, [rsp]
+    mov edx, 8
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyToUser
+    test eax, eax
+    jnz .fail
+    mov rdi, [rsp + 8]
+    mov rsi, r13
+    mov edx, 176
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyToUser
+    test eax, eax
+    jnz .fail
+    mov rax, [rsp + 24]
+    mov [r13 + REGS_RIP], rax
+    mov rax, [rsp + 16]
+    mov [r13 + REGS_RSP], rax
+    mov eax, r14d
+    mov [r13 + REGS_RDI], rax
+    mov rax, [rsp + 8]
+    mov [r13 + REGS_RSI], rax
+    mov qword [r13 + REGS_RAX], 0
+    add rsp, 32
+    xor eax, eax
+    jmp .out
+.fail:
+    add rsp, 32
+    mov eax, -1
+.out:
+    pop r15
+    pop r14
+    pop r13
     pop r12
     pop rbx
     ret
