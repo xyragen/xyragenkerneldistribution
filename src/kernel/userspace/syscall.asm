@@ -45,6 +45,7 @@ extern pipeRef
 extern procCreate
 extern procExit
 extern procSignal
+extern procDeliverSignal
 extern procHasPending
 extern procWait
 extern procRemove
@@ -3427,53 +3428,14 @@ syscallDispatch:
     test rax, rax
     jz .deliverKill
     mov rbx, rax
-    mov r11, [r14 + PROC_SIGREST + rcx * 8]
-    mov r10d, [r14 + PROC_SIGMASK]
-    mov [r12 + REGS_ERROR], r10
-    mov eax, 1
-    mov ecx, r15d
-    dec ecx
-    shl eax, cl
-    or r10d, eax
-    mov [r14 + PROC_SIGMASK], r10d
-    mov r8, [r12 + REGS_RSP]
-    sub r8, 208
-    and r8, -16
-    lea r9, [r8 - 8]
-    sub rsp, 32
-    mov [rsp], r11
-    mov [rsp + 8], r8
-    mov [rsp + 16], r9
-    mov [rsp + 24], rbx
-    mov rdi, r9
-    lea rsi, [rsp]
-    mov edx, 8
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    call userCopyToUser
-    test eax, eax
-    jnz .deliverFault
-    mov rdi, [rsp + 8]
+    mov r8, [r14 + PROC_SIGREST + rcx * 8]
+    mov rdi, r14
     mov rsi, r12
-    mov edx, 176
-    mov rax, [rel currentThread]
-    mov rcx, [rax + THREAD_CR3]
-    call userCopyToUser
+    mov edx, r15d
+    mov rcx, rbx
+    call procDeliverSignal
     test eax, eax
-    jnz .deliverFault
-    mov rax, [rsp + 24]
-    mov [r12 + REGS_RIP], rax
-    mov rax, [rsp + 16]
-    mov [r12 + REGS_RSP], rax
-    mov eax, r15d
-    mov [r12 + REGS_RDI], rax
-    mov rax, [rsp + 8]
-    mov [r12 + REGS_RSI], rax
-    mov qword [r12 + REGS_RAX], 0
-    add rsp, 32
-    jmp .retDone
-.deliverFault:
-    add rsp, 32
+    jz .retDone
 .deliverKill:
     mov edi, r13d
     mov esi, r15d
