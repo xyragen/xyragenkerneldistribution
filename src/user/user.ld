@@ -14,7 +14,7 @@ SECTIONS
     . = 0x8000000000;
     .text : { *(.text*) } :text
     .rodata : { *(.rodata*) } :text
-    . = ALIGN(0x1000);
+    . = 0x8000003000;
     .data : { *(.data*) } :data
     .bss : { *(.bss*) *(COMMON) } :data
 }
