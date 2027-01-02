@@ -656,6 +656,12 @@ syscallDispatch:
     je .dup
     cmp rax, SYS_DUP2
     je .dup2
+    cmp rax, SYS_SIGACTION
+    je .sigaction
+    cmp rax, SYS_SIGMASK
+    je .sigmask
+    cmp rax, SYS_SIGRETURN
+    je .sigreturn
     mov rax, -ENOSYS
     jmp .ret
 
@@ -2948,6 +2954,208 @@ syscallDispatch:
     mov rax, -ESRCH
     jmp .ret
 
+; sigaction(rdi = signal, rsi = user act pointer or 0, rdx = user old
+; action pointer or 0): the action record holds the handler and the restorer
+; address as two 64 bit words. Handler SIG_DFL is 0, SIG_IGN is 1 and any
+; other value is a user function entered with the signal number in RDI and
+; a pointer to the saved register frame in RSI. Returning from the handler
+; enters the restorer, which calls sigreturn.
+.sigaction:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    cmp rbx, 1
+    jb .sigactionInval
+    cmp rbx, 31
+    ja .sigactionInval
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .sigactionSrch
+    call procGet
+    test rax, rax
+    jz .sigactionSrch
+    mov r15, rax
+    sub rsp, 48
+    mov rcx, rbx
+    dec rcx
+    mov rax, [r15 + PROC_SIGHAND + rcx * 8]
+    mov rdx, [r15 + PROC_SIGREST + rcx * 8]
+    mov [rsp + 16], rax
+    mov [rsp + 24], rdx
+    test r13, r13
+    jz .sigactionOld
+    cmp rbx, SIGKILL
+    je .sigactionInvalPop
+    mov rdi, rsp
+    mov rsi, r13
+    mov edx, 16
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyFromUser
+    test eax, eax
+    jnz .sigactionFaultPop
+    mov rax, [rsp]
+    cmp rax, SIG_IGN
+    jbe .sigactionSet
+    cmp qword [rsp + 8], 0
+    je .sigactionInvalPop
+.sigactionSet:
+    mov rax, [rsp]
+    mov rdx, [rsp + 8]
+    mov rcx, rbx
+    dec rcx
+    mov [r15 + PROC_SIGHAND + rcx * 8], rax
+    mov [r15 + PROC_SIGREST + rcx * 8], rdx
+.sigactionOld:
+    test r14, r14
+    jz .sigactionOk
+    mov rax, [rsp + 16]
+    mov rdx, [rsp + 24]
+    mov [rsp], rax
+    mov [rsp + 8], rdx
+    mov rdi, r14
+    mov rsi, rsp
+    mov edx, 16
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyToUser
+    test eax, eax
+    jnz .sigactionFaultPop
+.sigactionOk:
+    add rsp, 48
+    xor eax, eax
+    jmp .ret
+.sigactionInvalPop:
+    add rsp, 48
+    mov rax, -EINVAL
+    jmp .ret
+.sigactionFaultPop:
+    add rsp, 48
+    mov rax, -EFAULT
+    jmp .ret
+.sigactionInval:
+    mov rax, -EINVAL
+    jmp .ret
+.sigactionSrch:
+    mov rax, -ESRCH
+    jmp .ret
+
+; sigmask(rdi = how 1 block, 2 unblock, 3 set, rsi = user set pointer or
+; 0, rdx = user old set pointer or 0): changes the blocked signal mask and
+; returns the previous mask through the old set pointer.
+.sigmask:
+    mov rbx, [r12 + REGS_RDI]
+    mov r13, [r12 + REGS_RSI]
+    mov r14, [r12 + REGS_RDX]
+    cmp rbx, 1
+    jb .sigmaskInval
+    cmp rbx, 3
+    ja .sigmaskInval
+    sub rsp, 32
+    mov qword [rsp], 0
+    test r13, r13
+    jz .sigmaskNoRead
+    mov rdi, rsp
+    mov rsi, r13
+    mov edx, 8
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyFromUser
+    test eax, eax
+    jnz .sigmaskFaultPop
+.sigmaskNoRead:
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .sigmaskSrchPop
+    call procGet
+    test rax, rax
+    jz .sigmaskSrchPop
+    mov r15, rax
+    mov r9d, [r15 + PROC_SIGMASK]
+    mov [rsp + 8], r9
+    test r13, r13
+    jz .sigmaskOut
+    mov ecx, [rsp]
+    and ecx, ~(1 << (SIGKILL - 1))
+    cmp ebx, 1
+    jne .sigmaskNotBlock
+    or r9d, ecx
+    jmp .sigmaskStore
+.sigmaskNotBlock:
+    cmp ebx, 2
+    jne .sigmaskSetBind
+    not ecx
+    and r9d, ecx
+    jmp .sigmaskStore
+.sigmaskSetBind:
+    mov r9d, ecx
+.sigmaskStore:
+    and r9d, ~(1 << (SIGKILL - 1))
+    mov [r15 + PROC_SIGMASK], r9d
+.sigmaskOut:
+    test r14, r14
+    jz .sigmaskOk
+    mov rdi, r14
+    lea rsi, [rsp + 8]
+    mov edx, 8
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyToUser
+    test eax, eax
+    jnz .sigmaskFaultPop
+.sigmaskOk:
+    add rsp, 32
+    xor eax, eax
+    jmp .ret
+.sigmaskFaultPop:
+    add rsp, 32
+    mov rax, -EFAULT
+    jmp .ret
+.sigmaskSrchPop:
+    add rsp, 32
+    mov rax, -ESRCH
+    jmp .ret
+.sigmaskInval:
+    mov rax, -EINVAL
+    jmp .ret
+
+; sigreturn(): restores the register frame saved below the user stack
+; pointer and the signal mask stored in the frame error word. The restored
+; frame replaces the current saved frame, so execution resumes where the
+; signal handler interrupted it.
+.sigreturn:
+    mov rax, [rel currentThread]
+    test rax, rax
+    jz .sigreturnBad
+    mov rcx, [rax + THREAD_CR3]
+    mov edi, [rax + THREAD_PROC]
+    test edi, edi
+    jz .sigreturnBad
+    mov rdi, r12
+    mov rsi, [r12 + REGS_RSP]
+    mov edx, 176
+    call userCopyFromUser
+    test eax, eax
+    jnz .sigreturnFault
+    mov rax, [rel currentThread]
+    mov edi, [rax + THREAD_PROC]
+    call procGet
+    test rax, rax
+    jz .sigreturnGo
+    mov ecx, [r12 + REGS_ERROR]
+    mov [rax + PROC_SIGMASK], ecx
+.sigreturnGo:
+    mov rax, [r12 + REGS_RAX]
+    jmp .ret
+.sigreturnFault:
+    mov rax, -EFAULT
+    jmp .ret
+.sigreturnBad:
+    mov rax, -ESRCH
+    jmp .ret
+
 ; kill(rdi = pid, rsi = signal): records a pending signal for the target
 ; process. Signal 0 only checks existence and permission. Root or a process
 ; with the same uid may signal a target. Pending signals are delivered when
@@ -2955,7 +3163,7 @@ syscallDispatch:
 .kill:
     mov rbx, [r12 + REGS_RDI]
     mov r13, [r12 + REGS_RSI]
-    cmp r13, 64
+    cmp r13, 32
     ja .killInval
     mov rax, [rel currentThread]
     mov edi, [rax + THREAD_PROC]
@@ -3016,14 +3224,79 @@ syscallDispatch:
     call procGet
     test rax, rax
     jz .retDone
-    mov ecx, [rax + PROC_PENDING]
+    mov r14, rax
+.deliverLoop:
+    mov ecx, [r14 + PROC_PENDING]
+    mov edx, [r14 + PROC_SIGMASK]
+    not edx
+    and ecx, edx
+    and ecx, 0x7FFFFFFF
     test ecx, ecx
     jz .retDone
-    mov dword [rax + PROC_PENDING], 0
-    bsf ecx, ecx
-    inc ecx
-    mov esi, ecx
+    bsf edx, ecx
+    mov r15d, edx
+    inc r15d
+    btr dword [r14 + PROC_PENDING], edx
+    cmp r15d, SIGKILL
+    je .deliverKill
+    mov ecx, r15d
+    dec ecx
+    mov rax, [r14 + PROC_SIGHAND + rcx * 8]
+    cmp rax, SIG_IGN
+    je .deliverLoop
+    test rax, rax
+    jz .deliverKill
+    mov rbx, rax
+    mov r11, [r14 + PROC_SIGREST + rcx * 8]
+    mov r10d, [r14 + PROC_SIGMASK]
+    mov [r12 + REGS_ERROR], r10
+    mov eax, 1
+    mov ecx, r15d
+    dec ecx
+    shl eax, cl
+    or r10d, eax
+    mov [r14 + PROC_SIGMASK], r10d
+    mov r8, [r12 + REGS_RSP]
+    sub r8, 208
+    and r8, -16
+    lea r9, [r8 - 8]
+    sub rsp, 32
+    mov [rsp], r11
+    mov [rsp + 8], r8
+    mov [rsp + 16], r9
+    mov [rsp + 24], rbx
+    mov rdi, r9
+    lea rsi, [rsp]
+    mov edx, 8
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyToUser
+    test eax, eax
+    jnz .deliverFault
+    mov rdi, [rsp + 8]
+    mov rsi, r12
+    mov edx, 176
+    mov rax, [rel currentThread]
+    mov rcx, [rax + THREAD_CR3]
+    call userCopyToUser
+    test eax, eax
+    jnz .deliverFault
+    mov rax, [rsp + 24]
+    mov [r12 + REGS_RIP], rax
+    mov rax, [rsp + 16]
+    mov [r12 + REGS_RSP], rax
+    mov eax, r15d
+    mov [r12 + REGS_RDI], rax
+    mov rax, [rsp + 8]
+    mov [r12 + REGS_RSI], rax
+    mov qword [r12 + REGS_RAX], 0
+    add rsp, 32
+    jmp .retDone
+.deliverFault:
+    add rsp, 32
+.deliverKill:
     mov edi, r13d
+    mov esi, r15d
     call procSignal
     xor edi, edi
     call threadExit
