@@ -7,6 +7,9 @@ OBJCOPY ?= objcopy
 QEMU ?= qemu-system-x86_64
 PYTHON ?= python3
 LLD_LINK ?= lld-link
+OVMF_CODE ?= $(firstword $(wildcard /usr/share/edk2/OvmfX64/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.fd))
+OVMF_VARS ?= $(firstword $(wildcard /usr/share/edk2/OvmfX64/OVMF_VARS.fd /usr/share/OVMF/OVMF_VARS.fd /usr/share/ovmf/OVMF_VARS.fd /usr/share/edk2-ovmf/x64/OVMF_VARS.fd /usr/share/edk2/x64/OVMF_VARS.fd))
+DEVICE ?=
 
 BUILD := build
 INCLUDES := -I$(BUILD) -I src/kernel/include
@@ -110,11 +113,22 @@ run: $(XKD_IMG) $(NVME_IMG)
 	$(QEMU) -machine q35 -m 256M -drive format=raw,file=$(XKD_IMG) $(QEMU_NVME) -serial stdio -display none -no-reboot
 
 run-uefi: $(XKD_IMG) $(NVME_IMG)
-	cp /usr/share/edk2/OvmfX64/OVMF_VARS.fd $(BUILD)/OVMF_VARS.fd
+	@if [ -z "$(OVMF_CODE)" ] || [ -z "$(OVMF_VARS)" ]; then echo "run-uefi: OVMF firmware not found; set OVMF_CODE and OVMF_VARS" >&2; exit 1; fi
+	cp "$(OVMF_VARS)" $(BUILD)/OVMF_VARS.fd
 	$(QEMU) -machine q35 -m 256M \
-		-drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/OvmfX64/OVMF_CODE.fd \
+		-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 		-drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
 		-drive format=raw,file=$(XKD_IMG) $(QEMU_NVME) -serial stdio -display none -no-reboot
+
+deps:
+	bash tools/setup.sh --check
+
+install: $(XKD_IMG)
+	@if [ -z "$(DEVICE)" ]; then echo "usage: make install DEVICE=/dev/sdX" >&2; exit 1; fi
+	@if [ ! -b "$(DEVICE)" ]; then echo "install: $(DEVICE) is not a block device" >&2; exit 1; fi
+	@if command -v lsblk >/dev/null 2>&1 && lsblk -nr -o MOUNTPOINT "$(DEVICE)" | grep -q .; then echo "install: $(DEVICE) has a mounted partition" >&2; exit 1; fi
+	dd if=$(XKD_IMG) of=$(DEVICE) bs=4M conv=fsync status=progress
+	sync
 
 test: $(XKD_IMG) $(NVME_IMG)
 	bash tests/runQemu.sh bios
@@ -123,4 +137,4 @@ test: $(XKD_IMG) $(NVME_IMG)
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all run run-uefi test clean defconfig olddefconfig menuconfig
+.PHONY: all run run-uefi test clean defconfig olddefconfig menuconfig deps install
