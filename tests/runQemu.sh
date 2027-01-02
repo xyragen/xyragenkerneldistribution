@@ -11,8 +11,18 @@ image="${XKD_IMAGE:-build/xkd.img}"
 nvme="${XKD_NVME_IMAGE:-build/nvme.img}"
 log="build/test-${mode}.log"
 qemu="${QEMU:-qemu-system-x86_64}"
-ovmf_code="${OVMF_CODE:-/usr/share/edk2/OvmfX64/OVMF_CODE.fd}"
-ovmf_vars="${OVMF_VARS:-/usr/share/edk2/OvmfX64/OVMF_VARS.fd}"
+ovmf_code="${OVMF_CODE:-}"
+ovmf_vars="${OVMF_VARS:-}"
+if [ -z "$ovmf_code" ]; then
+    for dir in /usr/share/edk2/OvmfX64 /usr/share/OVMF /usr/share/ovmf \
+            /usr/share/edk2-ovmf/x64 /usr/share/edk2/x64; do
+        if [ -f "$dir/OVMF_CODE.fd" ] && [ -f "$dir/OVMF_VARS.fd" ]; then
+            ovmf_code="$dir/OVMF_CODE.fd"
+            ovmf_vars="$dir/OVMF_VARS.fd"
+            break
+        fi
+    done
+fi
 
 if [ ! -f "$nvme" ]; then
     python3 tools/buildImage.py nvme --out "$nvme" >/dev/null || exit 1
