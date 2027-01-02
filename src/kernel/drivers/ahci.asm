@@ -26,6 +26,7 @@ extern pagingMapPage
 extern pagingTranslate
 extern pagingNxFlag
 extern kmalloc
+extern timerTicks
 
 %define AHCI_CAP      0x00
 %define AHCI_GHC      0x04
@@ -76,16 +77,19 @@ section .text
 ; command issue bit to clear. Returns eax = 0 ok, -1 on timeout or error.
 ahciIssue:
     push rbx
+    push r12
     mov rbx, [rel ahciPortBase]
     mov dword [rbx + PX_IS], 0xFFFFFFFF
     mov dword [rbx + PX_CI], 1
-    mov ecx, 0x4000000
+    mov r12, [rel timerTicks]
+    add r12, 5000
 .wait:
     mov eax, [rbx + PX_CI]
     test eax, 1
     jz .done
-    dec ecx
-    jnz .wait
+    mov rax, [rel timerTicks]
+    cmp rax, r12
+    jb .wait
     jmp .bad
 .done:
     mov eax, [rbx + PX_IS]
@@ -95,10 +99,12 @@ ahciIssue:
     test eax, PX_TFD_ERR
     jnz .bad
     xor eax, eax
+    pop r12
     pop rbx
     ret
 .bad:
     mov eax, -1
+    pop r12
     pop rbx
     ret
 
@@ -279,13 +285,15 @@ ahciInit:
     mov eax, [rbx + AHCI_GHC]
     or eax, GHC_HR
     mov [rbx + AHCI_GHC], eax
-    mov ecx, 0x200000
+    mov r15, [rel timerTicks]
+    add r15, 5000
 .waitHr:
     mov eax, [rbx + AHCI_GHC]
     test eax, GHC_HR
     jz .hrDone
-    dec ecx
-    jnz .waitHr
+    mov rax, [rel timerTicks]
+    cmp rax, r15
+    jb .waitHr
     jmp .fail
 .hrDone:
     mov eax, [rbx + AHCI_GHC]
@@ -319,13 +327,15 @@ ahciInit:
     mov eax, [rbx + PX_CMD]
     and eax, 0xFFFFFFFE
     mov [rbx + PX_CMD], eax
-    mov ecx, 0x200000
+    mov r15, [rel timerTicks]
+    add r15, 5000
 .waitCr:
     mov eax, [rbx + PX_CMD]
     test eax, PX_CMD_CR
     jz .crDone
-    dec ecx
-    jnz .waitCr
+    mov rax, [rel timerTicks]
+    cmp rax, r15
+    jb .waitCr
     jmp .fail
 .crDone:
     mov eax, [rbx + PX_CMD]
@@ -408,13 +418,15 @@ ahciInit:
     mov eax, [rbx + PX_CMD]
     or eax, PX_CMD_FRE | PX_CMD_ST
     mov [rbx + PX_CMD], eax
-    mov ecx, 0x200000
+    mov r15, [rel timerTicks]
+    add r15, 5000
 .waitOn:
     mov eax, [rbx + PX_CMD]
     test eax, PX_CMD_CR
     jnz .crOn
-    dec ecx
-    jnz .waitOn
+    mov rax, [rel timerTicks]
+    cmp rax, r15
+    jb .waitOn
     jmp .fail
 .crOn:
     call ahciIdentify

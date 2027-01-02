@@ -29,6 +29,7 @@ extern pagingMapPage
 extern pagingNxFlag
 extern pmmAllocPages
 extern pmmFreePages
+extern timerTicks
 
 %define NVME_CLASS            0x010802
 %define NVME_REG_CAP          0x00
@@ -156,7 +157,8 @@ nvmeSubmit:
     mov [r12 + NVQ_SQTAIL], eax
     mov rbx, [r12 + NVQ_SQ_DB]
     mov [rbx], eax
-    mov r14d, 0x4000000
+    mov r14, [rel timerTicks]
+    add r14, 5000
 .poll:
     mov eax, [r12 + NVQ_CQHEAD]
     shl eax, 4
@@ -167,8 +169,9 @@ nvmeSubmit:
     and edx, 1
     cmp edx, [r12 + NVQ_PHASE]
     je .complete
-    dec r14d
-    jnz .poll
+    mov rax, [rel timerTicks]
+    cmp rax, r14
+    jb .poll
     mov eax, -1
     jmp .out
 .complete:
@@ -416,13 +419,15 @@ nvmeInit:
     mov eax, [rbx + NVME_REG_CC]
     and eax, 0xFFFFFFFE
     mov [rbx + NVME_REG_CC], eax
-    mov ecx, 0x4000000
+    mov r15, [rel timerTicks]
+    add r15, 5000
 .waitOff:
     mov eax, [rbx + NVME_REG_CSTS]
     test eax, NVME_CSTS_RDY
     jz .offDone
-    dec ecx
-    jnz .waitOff
+    mov rax, [rel timerTicks]
+    cmp rax, r15
+    jb .waitOff
     jmp .fail
 .offDone:
     mov edi, 1
@@ -469,13 +474,15 @@ nvmeInit:
     shr rax, 32
     mov [rbx + NVME_REG_ACQ + 4], eax
     mov dword [rbx + NVME_REG_CC], NVME_CC_VALUE
-    mov ecx, 0x4000000
+    mov r15, [rel timerTicks]
+    add r15, 5000
 .waitOn:
     mov eax, [rbx + NVME_REG_CSTS]
     test eax, NVME_CSTS_RDY
     jnz .onDone
-    dec ecx
-    jnz .waitOn
+    mov rax, [rel timerTicks]
+    cmp rax, r15
+    jb .waitOn
     jmp .fail
 .onDone:
     test eax, NVME_CSTS_CFS
