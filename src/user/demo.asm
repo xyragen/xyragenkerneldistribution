@@ -10,6 +10,7 @@
 %include "errno.inc"
 %include "libxkd.inc"
 
+extern errno
 extern write
 extern read
 extern open
@@ -25,8 +26,35 @@ extern sigaction
 extern sigprocmask
 extern strlen
 extern strcmp
+extern strcpy
+extern strncpy
+extern strcat
+extern strchr
 extern memcpy
 extern memset
+extern memcmp
+extern memmove
+extern unlink
+extern stat
+extern getppid
+extern setsid
+extern getsid
+extern setpgid
+extern getpgid
+extern getuid
+extern getgid
+extern setuid
+extern setgid
+extern chmod
+extern chown
+extern rename
+extern dup
+extern uname
+extern time
+extern sched_yield
+extern brk
+extern sbrk
+extern execve
 
 bits 64
 default rel
@@ -2302,6 +2330,288 @@ start:
     test rax, rax
     jnz .failLib
 
+    ; String and memory helpers: copy, concatenation, bounded copy with
+    ; zero padding, character search, comparison and overlapping move.
+    lea rdi, [rel libBuf2]
+    lea rsi, [rel libStr]
+    call strcpy
+    lea rdi, [rel libBuf2]
+    lea rsi, [rel libStr]
+    call strcmp
+    test eax, eax
+    jnz .failLib2
+    lea rdi, [rel libBuf2]
+    lea rsi, [rel libBang]
+    call strcat
+    lea rdi, [rel libBuf2]
+    lea rsi, [rel libStrCat]
+    call strcmp
+    test eax, eax
+    jnz .failLib2
+    lea rdi, [rel libBuf2]
+    mov esi, 'Z'
+    mov edx, 8
+    call memset
+    lea rdi, [rel libBuf2]
+    lea rsi, [rel libStr]
+    mov edx, 6
+    call strncpy
+    cmp byte [rel libBuf2], 'x'
+    jne .failLib2
+    cmp byte [rel libBuf2 + 3], 0
+    jne .failLib2
+    cmp byte [rel libBuf2 + 5], 0
+    jne .failLib2
+    lea rdi, [rel libStr]
+    mov esi, 'd'
+    call strchr
+    test rax, rax
+    jz .failLib2
+    cmp byte [rax], 'd'
+    jne .failLib2
+    lea rdi, [rel libStr]
+    mov esi, 'q'
+    call strchr
+    test rax, rax
+    jnz .failLib2
+    lea rdi, [rel libStr]
+    xor esi, esi
+    call strchr
+    test rax, rax
+    jz .failLib2
+    cmp byte [rax], 0
+    jne .failLib2
+    lea rdi, [rel libStr]
+    lea rsi, [rel libStrCat]
+    mov edx, 3
+    call memcmp
+    test eax, eax
+    jnz .failLib2
+    lea rdi, [rel libStr]
+    lea rsi, [rel libBang]
+    mov edx, 3
+    call memcmp
+    test eax, eax
+    jz .failLib2
+    lea rdi, [rel libBuf2]
+    lea rsi, [rel libMoveSrc]
+    mov edx, 6
+    call memcpy
+    lea rdi, [rel libBuf2 + 2]
+    lea rsi, [rel libBuf2]
+    mov edx, 4
+    call memmove
+    cmp byte [rel libBuf2 + 2], 'a'
+    jne .failLib2
+    cmp byte [rel libBuf2 + 5], 'd'
+    jne .failLib2
+
+    ; Process ids, groups, credentials, uname and the wall clock.
+    call getppid
+    test rax, rax
+    jnz .failLib2
+    call setsid
+    test rax, rax
+    jle .failLib2
+    mov r15, rax
+    xor edi, edi
+    call getsid
+    cmp rax, r15
+    jne .failLib2
+    call getpid
+    mov r15, rax
+    xor edi, edi
+    call getpgid
+    cmp rax, r15
+    jne .failLib2
+    xor edi, edi
+    xor esi, esi
+    call setpgid
+    test rax, rax
+    jnz .failLib2
+    call getuid
+    test rax, rax
+    jnz .failLib2
+    call getgid
+    test rax, rax
+    jnz .failLib2
+    xor edi, edi
+    call setuid
+    test rax, rax
+    jnz .failLib2
+    xor edi, edi
+    call setgid
+    test rax, rax
+    jnz .failLib2
+    lea rdi, [rel libUname]
+    call uname
+    test rax, rax
+    jnz .failLib2
+    cmp byte [rel libUname], 'X'
+    jne .failLib2
+    cmp byte [rel libUname + 65], 'x'
+    jne .failLib2
+    xor edi, edi
+    call time
+    mov rcx, 1700000000
+    cmp rax, rcx
+    jb .failLib2
+    mov rcx, 4102444800
+    cmp rax, rcx
+    jae .failLib2
+    lea rdi, [rel libTime]
+    call time
+    mov rcx, 1700000000
+    cmp rax, rcx
+    jb .failLib2
+    cmp [rel libTime], rax
+    jne .failLib2
+
+    ; chmod, chown, stat, rename and unlink through the wrappers.
+    lea rdi, [rel libPath]
+    mov esi, 0x180
+    call chmod
+    test rax, rax
+    jnz .failLib2
+    lea rdi, [rel libPath]
+    lea rsi, [rel libStat]
+    call stat
+    test rax, rax
+    jnz .failLib2
+    cmp dword [rel libStat + 8], 0x180
+    jne .failLib2
+    lea rdi, [rel libPath]
+    xor esi, esi
+    xor edx, edx
+    call chown
+    test rax, rax
+    jnz .failLib2
+    lea rdi, [rel libOld]
+    mov esi, XKD_O_WRONLY | XKD_O_CREAT
+    xor edx, edx
+    call open
+    test rax, rax
+    js .failLib2
+    mov rdi, rax
+    call close
+    lea rdi, [rel libOld]
+    lea rsi, [rel libNew]
+    call rename
+    test rax, rax
+    jnz .failLib2
+    lea rdi, [rel libOld]
+    lea rsi, [rel libStat]
+    call stat
+    cmp rax, -1
+    jne .failLib2
+    cmp dword [rel errno], ENOENT
+    jne .failLib2
+    lea rdi, [rel libNew]
+    lea rsi, [rel libStat]
+    call stat
+    test rax, rax
+    jnz .failLib2
+    lea rdi, [rel libNew]
+    call unlink
+    test rax, rax
+    jnz .failLib2
+    lea rdi, [rel libNew]
+    lea rsi, [rel libStat]
+    call stat
+    cmp rax, -1
+    jne .failLib2
+    cmp dword [rel errno], ENOENT
+    jne .failLib2
+
+    ; dup, yield, brk and sbrk.
+    lea rdi, [rel libPath]
+    mov esi, XKD_O_RDONLY
+    xor edx, edx
+    call open
+    test rax, rax
+    js .failLib2
+    mov r15, rax
+    mov rdi, r15
+    call dup
+    test rax, rax
+    js .failLib2
+    mov r14, rax
+    cmp r14, r15
+    je .failLib2
+    mov rdi, r14
+    call close
+    mov rdi, r15
+    call close
+    call sched_yield
+    test rax, rax
+    jnz .failLib2
+    xor edi, edi
+    call sbrk
+    test rax, rax
+    jz .failLib2
+    mov r15, rax
+    mov rdi, 0x800
+    call sbrk
+    cmp rax, r15
+    jne .failLib2
+    xor edi, edi
+    call sbrk
+    lea rcx, [r15 + 0x800]
+    cmp rax, rcx
+    jne .failLib2
+    mov rdi, -0x800
+    call sbrk
+    cmp rax, rcx
+    jne .failLib2
+    mov rdi, USER_HEAP_BASE + 0x3123
+    call brk
+    test rax, rax
+    jnz .failLib2
+    mov rdi, USER_HEAP_MAX + 16
+    call brk
+    cmp rax, -1
+    jne .failLib2
+    cmp dword [rel errno], ENOMEM
+    jne .failLib2
+
+    ; execve builds argv and envp blocks from NULL terminated arrays.
+    lea rdi, [rel libMissing]
+    xor esi, esi
+    xor edx, edx
+    call execve
+    cmp rax, -1
+    jne .failLib2
+    cmp dword [rel errno], ENOENT
+    jne .failLib2
+    lea rax, [rel libExecPath]
+    mov [rel libArgv], rax
+    lea rax, [rel libExecArg]
+    mov [rel libArgv + 8], rax
+    mov qword [rel libArgv + 16], 0
+    lea rax, [rel libExecEnv]
+    mov [rel libEnvp], rax
+    mov qword [rel libEnvp + 8], 0
+    call fork
+    test rax, rax
+    js .failLib2
+    jnz .libExecParent
+    lea rdi, [rel libExecPath]
+    lea rsi, [rel libArgv]
+    lea rdx, [rel libEnvp]
+    call execve
+    mov edi, 66
+    call _exit
+.libExecParent:
+    mov r12, rax
+    mov rdi, r12
+    lea rsi, [rel libStatus]
+    xor edx, edx
+    call waitpid
+    cmp rax, r12
+    jne .failLib2
+    cmp dword [rel libStatus], 54 << 8
+    jne .failLib2
+
     lea rdi, [rel msgOk]
     mov esi, msgOkEnd - msgOk
     mov eax, SYS_WRITE
@@ -2412,6 +2722,9 @@ start:
 .failLib:
     mov edi, 35
     jmp .exit
+.failLib2:
+    mov edi, 37
+    jmp .exit
 .failFaultHandler:
     mov edi, 36
 .exit:
@@ -2481,7 +2794,16 @@ rootNewEnd:
 libMsg: db "user: libc abi ok", 10
 libMsgEnd:
 libStr: db "xkd", 0
+libStrCat: db "xkd!", 0
+libBang: db "!", 0
+libMoveSrc: db "abcdef", 0
 libPath: db "accf", 0
+libOld: db "libold", 0
+libNew: db "libnew", 0
+libExecPath: db "exec.elf", 0
+libMissing: db "missing.elf", 0
+libExecArg: db "hello", 0
+libExecEnv: db "XKD=1", 0
 nestedData: db "nested file"
 nestedDataEnd:
 listDir: db "ldir"
@@ -2519,7 +2841,13 @@ sigOld: resb 16
 sigSet: resb 8
 sigOldSet: resb 8
 libBuf: resb 16
+libBuf2: resb 16
 libFds: resb 8
 libStatus: resd 1
 libSet: resq 1
 libOldSet: resq 1
+libUname: resb 400
+libTime: resq 1
+libStat: resb 24
+libArgv: resq 3
+libEnvp: resq 2
