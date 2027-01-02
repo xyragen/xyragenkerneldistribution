@@ -5,6 +5,8 @@ NASM ?= nasm
 LD ?= ld
 OBJCOPY ?= objcopy
 QEMU ?= qemu-system-x86_64
+QEMU_ACCEL ?= auto
+QEMU_ACCEL_FLAGS := $(shell if [ "$(QEMU_ACCEL)" = kvm ] || { [ "$(QEMU_ACCEL)" = auto ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] && $(QEMU) -accel help 2>/dev/null | grep -qx kvm; }; then echo -accel kvm -cpu host; fi)
 PYTHON ?= python3
 LLD_LINK ?= lld-link
 OVMF_CODE ?= $(firstword $(wildcard /usr/share/edk2/OvmfX64/OVMF_CODE.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF_CODE.fd /usr/share/edk2-ovmf/x64/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.fd))
@@ -117,12 +119,12 @@ $(NVME_IMG): tools/buildImage.py | $(BUILD)
 	$(PYTHON) tools/buildImage.py nvme --out $@
 
 run: $(XKD_IMG) $(NVME_IMG)
-	$(QEMU) -machine q35 -m 256M -drive format=raw,file=$(XKD_IMG) $(QEMU_NVME) -serial stdio -display none -no-reboot
+	$(QEMU) -machine q35 -m 256M $(QEMU_ACCEL_FLAGS) -drive format=raw,file=$(XKD_IMG) $(QEMU_NVME) -serial stdio -display none -no-reboot
 
 run-uefi: $(XKD_IMG) $(NVME_IMG)
 	@if [ -z "$(OVMF_CODE)" ] || [ -z "$(OVMF_VARS)" ]; then echo "run-uefi: OVMF firmware not found; set OVMF_CODE and OVMF_VARS" >&2; exit 1; fi
 	cp "$(OVMF_VARS)" $(BUILD)/OVMF_VARS.fd
-	$(QEMU) -machine q35 -m 256M \
+	$(QEMU) -machine q35 -m 256M $(QEMU_ACCEL_FLAGS) \
 		-drive if=pflash,format=raw,readonly=on,file=$(OVMF_CODE) \
 		-drive if=pflash,format=raw,file=$(BUILD)/OVMF_VARS.fd \
 		-drive format=raw,file=$(XKD_IMG) $(QEMU_NVME) -serial stdio -display none -no-reboot
