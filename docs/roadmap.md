@@ -72,7 +72,7 @@ Done: standard descriptors 0, 1 and 2 per process: descriptor 0 is a console inp
 
 Done: reference counted POSIX pipes through the pipe2 system call (30), which writes a read descriptor and a write descriptor to a user pair. read and write on pipe descriptors block one tick while the buffer is full or empty with the other end open, return 0 at end of file after every writer closes, return -EPIPE when no reader remains and reject lseek with ESPIPE. Close and process exit drop endpoint references, and fork adds a reference for each inherited pipe end so a parent and child share the pipe.
 
-Done: POSIX wait status encoding: process exit stores the status in bits 8 to 15 and signal termination stores the signal number in bits 0 to 6. Ring 3 page faults, general protection faults, invalid instructions, divide errors and debug exceptions kill the process with SIGSEGV, SIGILL, SIGFPE or SIGTRAP. The demo checks the encoded status for normal exits, fork children, exec and signal kills.
+Done: POSIX wait status encoding: process exit stores the status in bits 8 to 15 and signal termination stores the signal number in bits 0 to 6. Ring 3 page faults, general protection faults, invalid instructions, divide errors and debug exceptions kill the process with SIGSEGV, SIGILL, SIGFPE or SIGTRAP. A caught signal entered through a user handler receives the saved register frame, and sigreturn resumes from the frame the handler leaves. The demo checks the encoded status for normal exits, fork children, exec and signal kills.
 
 Done: uname (31) fills six 65 byte fields for sysname, nodename, release, version, machine and domain name. getppid (32), setsid (33) and getsid (34) manage parent and session ids; fork inherits the session id and a new process starts in its own session.
 
@@ -92,7 +92,7 @@ Done: directory permission checks. Path resolution checks the execute bit of eve
 
 Done: a user space C ABI wrapper library in src/user/libxkd.asm with libxkd.inc. Wrappers follow the System V AMD64 calling convention for string and memory helpers, write, read, open with POSIX flag mapping to kernel flags, close, getpid, fork, waitpid, _exit, pipe, dup2, kill, sigaction, sigprocmask, unlink, mkdir, chdir, getcwd, stat, umask and lseek. Negative kernel results set the global errno and return -1. The ring 3 demo links the library and exercises the wrappers.
 
-Remaining: complete libc coverage and an external POSIX conformance test suite. Known limits: dup shares the descriptor offset by copy rather than a shared open file description, signal handlers do not run for hardware faults, and operations directly in the root directory skip the parent directory write check.
+Remaining: complete libc coverage and an external POSIX conformance test suite. Known limits: dup shares the descriptor offset by copy rather than a shared open file description, and operations directly in the root directory skip the parent directory write check.
 
 ## Phase 9: networking (planned)
 
