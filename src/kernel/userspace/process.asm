@@ -138,6 +138,13 @@ procCreate:
     mov byte [rbx + PROC_FDFLAGS], FD_FL_READ
     mov byte [rbx + PROC_FDFLAGS + 1], FD_FL_WRITE
     mov byte [rbx + PROC_FDFLAGS + 2], FD_FL_WRITE
+    mov dword [rbx + PROC_SIGMASK], 0
+    lea rdi, [rbx + PROC_SIGHAND]
+    xor eax, eax
+    mov ecx, (PROC_SIGREST + 32 * 8 - PROC_SIGHAND) / 8
+    cld
+    rep stosq
+    mov eax, [rbx + PROC_PID]
     jmp .out
 .fail:
     mov eax, -1
@@ -469,6 +476,13 @@ procCopySession:
     mov [r14 + PROC_GID], ecx
     mov ecx, [rbx + PROC_UMASK]
     mov [r14 + PROC_UMASK], ecx
+    mov ecx, [rbx + PROC_SIGMASK]
+    mov [r14 + PROC_SIGMASK], ecx
+    lea rsi, [rbx + PROC_SIGHAND]
+    lea rdi, [r14 + PROC_SIGHAND]
+    mov ecx, (PROC_SIGREST + 32 * 8 - PROC_SIGHAND) / 8
+    cld
+    rep movsq
     xor eax, eax
     jmp .out
 .bad:
