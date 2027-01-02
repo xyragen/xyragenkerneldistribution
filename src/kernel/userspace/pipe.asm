@@ -25,6 +25,7 @@ global pipeRef
 global pipeRelease
 
 extern threadSleep
+extern procHasPending
 
 %define PIPE_COUNT       8
 %define PIPE_DATA_SIZE   512
@@ -434,9 +435,15 @@ pipeFdWrite:
     mov rax, r11
     jmp .out
 .full:
+    call procHasPending
+    test eax, eax
+    jnz .intr
     mov edi, 1
     call threadSleep
     jmp .retry
+.intr:
+    mov rax, -EINTR
+    jmp .out
 .zero:
     xor eax, eax
     jmp .out
@@ -503,9 +510,15 @@ pipeFdRead:
 .empty:
     cmp dword [rbx + PIPE_WRITERS], 0
     je .zero
+    call procHasPending
+    test eax, eax
+    jnz .intr
     mov edi, 1
     call threadSleep
     jmp .retry
+.intr:
+    mov rax, -EINTR
+    jmp .out
 .zero:
     xor eax, eax
     jmp .out
