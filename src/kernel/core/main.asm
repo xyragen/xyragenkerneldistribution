@@ -67,11 +67,13 @@ extern pciBindDrivers
 extern ahciInit
 extern fat16Init
 extern fat32Init
+extern ext4Init
 extern nvmeInit
 extern runPciTests
 extern runAhciTests
 extern runFat16Tests
 extern runFat32Tests
+extern runExt4Tests
 extern runNvmeTests
 extern runSchedulerTests
 
@@ -278,6 +280,7 @@ kernelMain:
     call ahciInit
     call fat16Init
     call fat32Init
+    call ext4Init
     call nvmeInit
 %endif
 
@@ -302,6 +305,7 @@ kernelMain:
     call runAhciTests
     call runFat16Tests
     call runFat32Tests
+    call runExt4Tests
     call runNvmeTests
 %endif
 %if CONFIG_PRIVACY
