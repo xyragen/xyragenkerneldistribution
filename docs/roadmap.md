@@ -88,11 +88,11 @@ Done: per descriptor access flags, O_APPEND and descriptor duplication. open sto
 
 Done: signal dispositions, masks and sigreturn. sigaction (48) stores a handler and restorer pair per signal with SIG_DFL, SIG_IGN and handler values; SIGKILL and invalid numbers return EINVAL. sigmask (49) blocks, unblocks or replaces the signal mask and keeps SIGKILL unblocked. On syscall return the kernel delivers the lowest unblocked pending signal, runs SIG_IGN handlers as no-ops, terminates on default actions and for handlers builds a register frame on the user stack, enters the handler with the signal number and frame pointer, and blocks that signal until sigreturn (50) restores the saved frame and mask. Blocking pipe reads and writes return EINTR when an unblocked pending signal exists.
 
-Done: directory search permission checks on path traversal. Path resolution checks the execute bit of every existing directory prefix for non-root callers and returns EACCES before the target operation runs.
+Done: directory permission checks. Path resolution checks the execute bit of every existing directory prefix for non-root callers; readdir requires read permission on the directory; create, mkdir, unlink and both rename paths check write and search permission on the parent directory. wait and sleep return EINTR when an unblocked pending signal exists, like blocking pipe calls.
 
 Done: a user space C ABI wrapper library in src/user/libxkd.asm with libxkd.inc. Wrappers follow the System V AMD64 calling convention for string and memory helpers, write, read, open with POSIX flag mapping to kernel flags, close, getpid, fork, waitpid, _exit, pipe, dup2, kill, sigaction, sigprocmask, unlink, mkdir, chdir, getcwd, stat, umask and lseek. Negative kernel results set the global errno and return -1. The ring 3 demo links the library and exercises the wrappers.
 
-Remaining: complete libc coverage and an external POSIX conformance test suite. Known limits: dup shares the descriptor offset by copy rather than a shared open file description, signal handlers do not run for hardware faults, parent directory write checks on create, unlink and rename are incomplete, and wait and sleep calls still block through signals.
+Remaining: complete libc coverage and an external POSIX conformance test suite. Known limits: dup shares the descriptor offset by copy rather than a shared open file description, signal handlers do not run for hardware faults, and operations directly in the root directory skip the parent directory write check.
 
 ## Phase 9: networking (planned)
 
