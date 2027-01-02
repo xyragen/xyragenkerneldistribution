@@ -19,6 +19,8 @@ make test: boots under BIOS and UEFI and checks the self test summary
 make install DEVICE=/dev/sdX: writes build/xkd.img to an unmounted USB disk or other block device
 make clean: removes build/
 
+run, run-uefi and the test runner use KVM when /dev/kvm is readable and writable and QEMU supports it; otherwise they use software emulation. Set QEMU_ACCEL=tcg to force software emulation or QEMU_ACCEL=kvm to require KVM.
+
 ## Layout
 
 docs: architecture, roadmap and testing notes
